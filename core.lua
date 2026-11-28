@@ -1,3 +1,32 @@
+--!strict
+-- Tony Country | Premium Neon UI
+-- LocalScript para Roblox Studio:
+-- StarterPlayer > StarterPlayerScripts
+-- Interface demonstrativa independente; não se conecta a cheats, ESP ou aimbot.
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local old = playerGui:FindFirstChild("TonyCountryPremium")
+if old then old:Destroy() end
+
+local C = {
+    bg = Color3.fromRGB(8, 11, 20),
+    panel = Color3.fromRGB(13, 18, 31),
+    panel2 = Color3.fromRGB(18, 25, 42),
+    panel3 = Color3.fromRGB(22, 31, 51),
+    cyan = Color3.fromRGB(0, 225, 255),
+    blue = Color3.fromRGB(47, 118, 255),
+    purple = Color3.fromRGB(155, 83, 255),
+    white = Color3.fromRGB(238, 245, 255),
+    muted = Color3.fromRGB(132, 148, 176),
+    green = Color3.fromRGB(65, 235, 166),
+}
+
 local gui = Instance.new("ScreenGui")
 gui.Name = "TonyCountryPremium"
 gui.IgnoreGuiInset = true
