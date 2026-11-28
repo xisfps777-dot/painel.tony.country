@@ -1,17 +1,43 @@
 --!strict
 -- Tony Country | Premium Neon UI
--- LocalScript para Roblox Studio:
--- StarterPlayer > StarterPlayerScripts
--- Interface demonstrativa independente; não se conecta a cheats, ESP ou aimbot.
+-- Script visual independente para execução via Solara/loadstring.
+-- Não contém funções de mira, ESP ou interação com outros jogadores.
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
 local player = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui")
+if not player then
+    error("Tony Country UI: jogador local não encontrado.")
+end
 
-local old = playerGui:FindFirstChild("TonyCountryPremium")
+-- Solara: tenta primeiro a interface protegida do executor; usa CoreGui como fallback.
+local uiParent: Instance? = nil
+local getHui = gethui
+if typeof(getHui) == "function" then
+    local ok, result = pcall(getHui)
+    if ok and typeof(result) == "Instance" then
+        uiParent = result
+    end
+end
+if not uiParent then
+    local ok, result = pcall(function()
+        return game:GetService("CoreGui")
+    end)
+    if ok then uiParent = result end
+end
+if not uiParent then
+    local ok, result = pcall(function()
+        return player:WaitForChild("PlayerGui")
+    end)
+    if ok then uiParent = result end
+end
+if not uiParent then
+    error("Tony Country UI: não foi possível encontrar onde exibir a interface.")
+end
+
+local old = uiParent:FindFirstChild("TonyCountryPremium")
 if old then old:Destroy() end
 
 local C = {
@@ -32,7 +58,7 @@ gui.Name = "TonyCountryPremium"
 gui.IgnoreGuiInset = true
 gui.ResetOnSpawn = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-gui.Parent = playerGui
+gui.Parent = uiParent
 
 local function corner(parent: Instance, radius: number)
     local u = Instance.new("UICorner")
@@ -119,18 +145,27 @@ headerLine.BackgroundTransparency = 0.55
 headerLine.BorderSizePixel = 0
 headerLine.Parent = header
 
-local logo = Instance.new("Frame")
-logo.Position = UDim2.fromOffset(22, 17)
-logo.Size = UDim2.fromOffset(42, 42)
-logo.BackgroundColor3 = C.panel3
-logo.BorderSizePixel = 0
-logo.Parent = header
-corner(logo, 12)
-local logoStroke = stroke(logo, C.cyan, 1.2, 0.15)
-gradient(logoStroke, C.cyan, C.purple, 45)
-local logoText = label(logo, "TC", 17, C.white, Enum.Font.GothamBold)
-logoText.Size = UDim2.fromScale(1, 1)
-logoText.TextXAlignment = Enum.TextXAlignment.Center
+local avatarFrame = Instance.new("Frame")
+avatarFrame.Position = UDim2.fromOffset(22, 17)
+avatarFrame.Size = UDim2.fromOffset(42, 42)
+avatarFrame.BackgroundColor3 = C.panel3
+avatarFrame.BorderSizePixel = 0
+avatarFrame.Parent = header
+corner(avatarFrame, 13)
+local avatarStroke = stroke(avatarFrame, C.cyan, 1.4, 0.08)
+gradient(avatarStroke, C.cyan, C.purple, 45)
+
+local avatar = Instance.new("ImageLabel")
+avatar.Name = "PlayerAvatar"
+avatar.AnchorPoint = Vector2.new(0.5, 0.5)
+avatar.Position = UDim2.fromScale(0.5, 0.5)
+avatar.Size = UDim2.fromOffset(36, 36)
+avatar.BackgroundColor3 = C.panel2
+avatar.BorderSizePixel = 0
+avatar.Image = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(player.UserId) .. "&w=150&h=150"
+avatar.ScaleType = Enum.ScaleType.Crop
+avatar.Parent = avatarFrame
+corner(avatar, 11)
 
 -- Foto do avatar do jogador ao lado do nome
 local avatar = Instance.new("ImageLabel")
@@ -487,3 +522,4 @@ task.spawn(function()
         task.wait(1.35)
     end
 end)
+
