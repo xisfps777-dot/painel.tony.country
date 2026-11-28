@@ -1,32 +1,3 @@
---!strict
--- Tony Country | Premium Neon UI
--- LocalScript para Roblox Studio:
--- StarterPlayer > StarterPlayerScripts
--- Interface demonstrativa independente; não se conecta a cheats, ESP ou aimbot.
-
-local Players = game:GetService("Players")
-local TweenService = game:GetService("TweenService")
-local UserInputService = game:GetService("UserInputService")
-
-local player = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui")
-
-local old = playerGui:FindFirstChild("TonyCountryPremium")
-if old then old:Destroy() end
-
-local C = {
-    bg = Color3.fromRGB(8, 11, 20),
-    panel = Color3.fromRGB(13, 18, 31),
-    panel2 = Color3.fromRGB(18, 25, 42),
-    panel3 = Color3.fromRGB(22, 31, 51),
-    cyan = Color3.fromRGB(0, 225, 255),
-    blue = Color3.fromRGB(47, 118, 255),
-    purple = Color3.fromRGB(155, 83, 255),
-    white = Color3.fromRGB(238, 245, 255),
-    muted = Color3.fromRGB(132, 148, 176),
-    green = Color3.fromRGB(65, 235, 166),
-}
-
 local gui = Instance.new("ScreenGui")
 gui.Name = "TonyCountryPremium"
 gui.IgnoreGuiInset = true
@@ -132,11 +103,39 @@ local logoText = label(logo, "TC", 17, C.white, Enum.Font.GothamBold)
 logoText.Size = UDim2.fromScale(1, 1)
 logoText.TextXAlignment = Enum.TextXAlignment.Center
 
+-- Foto do avatar do jogador ao lado do nome
+local avatar = Instance.new("ImageLabel")
+avatar.Name = "PlayerAvatar"
+avatar.Position = UDim2.fromOffset(77, 17)
+avatar.Size = UDim2.fromOffset(42, 42)
+avatar.BackgroundColor3 = C.panel3
+avatar.BorderSizePixel = 0
+avatar.ScaleType = Enum.ScaleType.Crop
+avatar.Image = ""
+avatar.Parent = header
+corner(avatar, 12)
+local avatarStroke = stroke(avatar, C.cyan, 1.2, 0.12)
+gradient(avatarStroke, C.cyan, C.purple, 45)
+
+task.spawn(function()
+    local ok, image = pcall(function()
+        local content, _ready = Players:GetUserThumbnailAsync(
+            player.UserId,
+            Enum.ThumbnailType.HeadShot,
+            Enum.ThumbnailSize.Size100x100
+        )
+        return content
+    end)
+    if ok and typeof(image) == "string" and avatar.Parent then
+        avatar.Image = image
+    end
+end)
+
 local title = label(header, "TONY COUNTRY", 17, C.white, Enum.Font.GothamBold)
-title.Position = UDim2.fromOffset(77, 18)
+title.Position = UDim2.fromOffset(130, 18)
 title.Size = UDim2.fromOffset(220, 22)
 local subtitle = label(header, "PREMIUM INTERFACE  /  STUDIO", 9, C.muted, Enum.Font.GothamMedium)
-subtitle.Position = UDim2.fromOffset(78, 42)
+subtitle.Position = UDim2.fromOffset(131, 42)
 subtitle.Size = UDim2.fromOffset(250, 16)
 
 local statusDot = Instance.new("Frame")
