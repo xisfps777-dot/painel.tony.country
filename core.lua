@@ -1,5 +1,5 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v7.6
--- v7.6: barra de HP lê DamageScr.Damage do Arsenal; fallback hum.Health para outros jogos
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v7.7
+-- v7.7: barra de HP reseta no respawn via SpawnedTick; fallback hum.Health para outros jogos
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -120,7 +120,8 @@ local function save_theme()
 end
 
 -- ── ESP DRAWING ───────────────────────────────────────────────
-local esp_pool = {}
+local esp_pool        = {}
+local spawn_tick_cache = {}   -- [pl] = último SpawnedTick visto; zera damage local no respawn
 
 local function w2s(pos)
     local ok, sp = pcall(cam.WorldToViewportPoint, cam, pos)
@@ -164,6 +165,7 @@ end
 
 conn("esp_leave", Players.PlayerRemoving:Connect(function(pl)
     esp_free(pl)
+    spawn_tick_cache[pl] = nil
 end))
 
 local function update_esp()
@@ -228,13 +230,17 @@ local function update_esp()
         else e.dist_lbl.Visible=false end
 
         if cfg.esp_health then
-            -- Arsenal: HP real = 100 - DamageScr.Damage (Humanoid.Health fica travado em 100)
-            -- fallback para hum.Health em outros jogos
             local max_hp  = 100
             local dmg_scr = char:FindFirstChild("DamageScr")
             local dmg_val = dmg_scr and dmg_scr:FindFirstChild("Damage")
             local r
             if dmg_val then
+                -- Arsenal: SpawnedTick muda a cada respawn — zera o damage local
+                local st = char:GetAttribute("SpawnedTick") or 0
+                if spawn_tick_cache[pl] ~= st then
+                    spawn_tick_cache[pl] = st
+                    dmg_val.Value = 0   -- força reset local; servidor vai sobrescrever em ms
+                end
                 r = math.clamp(1 - dmg_val.Value / max_hp, 0, 1)
             else
                 local real_max = hum.MaxHealth > 0 and hum.MaxHealth or max_hp
@@ -672,7 +678,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v7.6")
+    info_row(p, "Versão GUI", "v7.7")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     info_row(p, "Abrir/Fechar", "RSHIFT")
