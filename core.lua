@@ -113,20 +113,6 @@ make("TextLabel", {
     TextXAlignment = Enum.TextXAlignment.Left
 }, header)
 
-local close = make("TextButton", {
-    Position = UDim2.new(1, -43, 0, 17),
-    Size = UDim2.fromOffset(26, 26),
-    BackgroundColor3 = C.panel2,
-    Text = "×",
-    TextColor3 = C.soft,
-    Font = Enum.Font.Gotham,
-    TextSize = 20,
-    AutoButtonColor = false,
-    BorderSizePixel = 0
-}, header)
-corner(close, 7)
-close.MouseButton1Click:Connect(function() gui:Destroy() end)
-
 -- Sidebar
 local sidebar = make("Frame", {
     Position = UDim2.fromOffset(14, 80),
@@ -264,6 +250,44 @@ make("TextLabel", {
     TextXAlignment = Enum.TextXAlignment.Left
 }, info)
 
+local destruct = make("TextButton", {
+    Position = UDim2.fromOffset(18, 184),
+    Size = UDim2.new(1, -36, 0, 55),
+    BackgroundColor3 = Color3.fromRGB(145, 20, 25),
+    Text = "DESTRUCT",
+    TextColor3 = Color3.fromRGB(255, 255, 255),
+    Font = Enum.Font.GothamBlack,
+    TextSize = 16,
+    AutoButtonColor = false,
+    BorderSizePixel = 0
+}, content)
+corner(destruct, 9)
+local destructStroke = stroke(destruct, Color3.fromRGB(255, 75, 80), 0.15)
+destructStroke.Thickness = 1.4
+
+-- Visual pulse only: the button has no destructive action attached.
+task.spawn(function()
+    while destruct.Parent do
+        local down = TweenService:Create(destruct, TweenInfo.new(
+            0.75, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut
+        ), {
+            BackgroundColor3 = Color3.fromRGB(190, 25, 32),
+            TextColor3 = Color3.fromRGB(255, 255, 255)
+        })
+        down:Play()
+        down.Completed:Wait()
+        if not destruct.Parent then break end
+        local up = TweenService:Create(destruct, TweenInfo.new(
+            0.75, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut
+        ), {
+            BackgroundColor3 = Color3.fromRGB(105, 14, 19),
+            TextColor3 = Color3.fromRGB(235, 235, 235)
+        })
+        up:Play()
+        up.Completed:Wait()
+    end
+end)
+
 make("TextLabel", {
     Position = UDim2.new(0, 18, 1, -27),
     Size = UDim2.new(1, -36, 0, 13),
@@ -274,6 +298,16 @@ make("TextLabel", {
     TextSize = 8,
     TextXAlignment = Enum.TextXAlignment.Left
 }, content)
+
+-- Subtle entrance animation
+main.BackgroundTransparency = 1
+main.Size = UDim2.fromOffset(550, 350)
+main.Position = UDim2.new(0.5, -275, 0.5, -175)
+TweenService:Create(main, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+    BackgroundTransparency = 0,
+    Size = UDim2.fromOffset(570, 365),
+    Position = UDim2.new(0.5, -285, 0.5, -182)
+}):Play()
 
 -- Drag window
 local dragging, dragStart, startPos
@@ -301,3 +335,4 @@ UserInputService.InputChanged:Connect(function(input)
         )
     end
 end)
+
