@@ -1,5 +1,5 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v8.0
--- v8.0: welcome screen ao iniciar + seletor de botão do aimbot na aba Aimbot
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v8.1
+-- v8.1: ESP/box/healthbar universal — cobertura máxima com fallback em cascata
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -122,9 +122,10 @@ local function save_theme()
     end)
 end
 
--- ── ESP DRAWING ───────────────────────────────────────────────
-local esp_pool        = {}
-local spawn_tick_cache = {}
+-- ── ESP UNIVERSAL ─────────────────────────────────────────────
+-- cobertura máxima com fallback em cascata para qualquer jogo roblox
+
+local esp_pool = {}
 
 local function w2s(pos)
     local ok, sp = pcall(cam.WorldToViewportPoint, cam, pos)
@@ -141,6 +142,170 @@ local function new_draw(t, props)
     return d
 end
 
+-- ── BOUNDING BOX UNIVERSAL ────────────────────────────────────
+-- tenta 3 métodos em cascata; sempre retorna top_world, bot_world, anchor_world
+local function get_char_bounds(char)
+    -- método 1: GetBoundingBox() — funciona em qualquer char com BaseParts
+    local ok, cf, sz = pcall(function() return char:GetBoundingBox() end)
+    if ok and cf and sz and sz.Magnitude > 0.1 then
+        local half = sz.Y / 2
+        return cf.Position + Vector3.new(0, half, 0),
+               cf.Position - Vector3.new(0, half, 0),
+               cf.Position
+    end
+
+    -- método 2: HumanoidRootPart com offset estimado por Humanoid
+    local root = get_root(char)
+    local hum  = get_hum(char)
+    if root then
+        local hip = hum and hum.HipHeight or 0
+        local top_off = hip + 2.5
+        local bot_off = -(hip + 0.1)
+        return root.Position + Vector3.new(0, top_off, 0),
+               root.Position + Vector3.new(0, bot_off, 0),
+               root.Position
+    end
+
+    -- método 3: varrer todas as BaseParts e calcular AABB manual
+    local min_y, max_y = math.huge, -math.huge
+    local sum, cnt = Vector3.zero, 0
+    for _, p in ipairs(char:GetDescendants()) do
+        if p:IsA("BasePart") and not p:IsA("UnionOperation") or p:IsA("BasePart") then
+            local py = p.Position.Y
+            local hs = p.Size.Y / 2
+            if py + hs > max_y then max_y = py + hs end
+            if py - hs < min_y then min_y = py - hs end
+            sum = sum + p.Position; cnt += 1
+        end
+    end
+    if cnt > 0 then
+        local cen = sum / cnt
+        return Vector3.new(cen.X, max_y, cen.Z),
+               Vector3.new(cen.X, min_y, cen.Z),
+               cen
+    end
+
+    return nil, nil, nil
+end
+
+-- ── HEALTH UNIVERSAL ──────────────────────────────────────────
+-- retorna ratio 0-1; nil = desconhecido (mostra barra cinza)
+-- nomes comuns de atributo de HP em jogos customizados
+local HP_ATTR_NAMES  = {"Health","HP","Vida","hp","vida","health","hp_atual","currenthp","Hp"}
+local HP_VALUE_NAMES = {"Health","HP","Vida","hp","vida","health","CurrentHealth","MaxHealth",
+                        "Hp","HpValue","HealthValue","hp_value","hp_atual"}
+
+local hp_cache = {}   -- [pl] = { ratio, method }
+
+local function resolve_hp(pl, char, hum)
+    -- método 1: Humanoid padrão (cobre a maioria dos jogos)
+    if hum and hum.MaxHealth and hum.MaxHealth > 0 then
+        local r = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
+        -- se MaxHealth é 100 e Health é 100 pode ser que o jogo não usa Humanoid pra HP —
+        -- ainda assim retorna, é o melhor que temos
+        hp_cache[pl] = {r=r, m=1}
+        return r
+    end
+
+    -- método 2: Attribute no char (jogos modernos usam :SetAttribute)
+    for _, name in ipairs(HP_ATTR_NAMES) do
+        local cur = pcall(function() return char:GetAttribute(name) end) and char:GetAttribute(name)
+        if type(cur) == "number" and cur >= 0 then
+            -- tenta achar MaxHP como atributo também
+            local max_v = 100
+            for _, mn in ipairs({"MaxHealth","MaxHP","MaxHp","max_hp","maxhealth","MaxVida"}) do
+                local mv = pcall(function() return char:GetAttribute(mn) end) and char:GetAttribute(mn)
+                if type(mv) == "number" and mv > 0 then max_v = mv; break end
+            end
+            local r = math.clamp(cur / max_v, 0, 1)
+            hp_cache[pl] = {r=r, m=2}
+            return r
+        end
+    end
+
+    -- método 3: varrer descendentes por IntValue/NumberValue com nome conhecido
+    for _, name in ipairs(HP_VALUE_NAMES) do
+        local v = char:FindFirstChild(name, true)   -- recursive
+        if v and (v:IsA("IntValue") or v:IsA("NumberValue")) then
+            local cur = v.Value
+            -- tenta par MaxHealth no mesmo pai
+            local max_v = 100
+            local par = v.Parent
+            if par then
+                for _, mn in ipairs({"MaxHealth","MaxHP","MaxHp","max_hp"}) do
+                    local mv = par:FindFirstChild(mn)
+                    if mv and (mv:IsA("IntValue") or mv:IsA("NumberValue")) and mv.Value > 0 then
+                        max_v = mv.Value; break
+                    end
+                end
+            end
+            local r = math.clamp(cur / max_v, 0, 1)
+            hp_cache[pl] = {r=r, m=3}
+            return r
+        end
+    end
+
+    -- método 4: Arsenal-style DamageScr com SpawnedTick reset
+    local dmg_scr = char:FindFirstChild("DamageScr")
+    local dmg_val = dmg_scr and dmg_scr:FindFirstChild("Damage")
+    if dmg_val and (dmg_val:IsA("IntValue") or dmg_val:IsA("NumberValue")) then
+        local st = char:GetAttribute("SpawnedTick") or 0
+        local cache = hp_cache[pl]
+        if not cache or cache.spawn_tick ~= st then
+            hp_cache[pl] = {spawn_tick=st, m=4}
+            dmg_val.Value = 0
+        end
+        local r = math.clamp(1 - dmg_val.Value / 100, 0, 1)
+        hp_cache[pl].r = r
+        return r
+    end
+
+    -- nenhum método funcionou — retorna nil (barra cinza)
+    hp_cache[pl] = {r=nil, m=0}
+    return nil
+end
+
+-- ── CHAR ALIVE CHECK UNIVERSAL ───────────────────────────────
+-- verifica se o personagem está vivo sem depender só de Humanoid
+local function char_is_alive(char, hum)
+    if not char then return false end
+    -- tem Humanoid? usa ela
+    if hum then
+        return hum.Health > 0
+    end
+    -- sem Humanoid: checa se tem pelo menos uma BasePart (pode ser NPC customizado)
+    for _, p in ipairs(char:GetChildren()) do
+        if p:IsA("BasePart") then return true end
+    end
+    return false
+end
+
+-- ── AIMBOT: anchor point universal ───────────────────────────
+-- retorna a posição de mira ideal pra qualquer char
+local AIM_FALLBACK_PARTS = {
+    "Head","HumanoidRootPart","Torso","UpperTorso","LowerTorso",
+    "Neck","Spine","Chest","hrp","root","body"
+}
+local function get_aim_pos(char, prefer)
+    if not char then return nil end
+    -- parte preferida primeiro
+    local p = char:FindFirstChild(prefer)
+    if p and p:IsA("BasePart") then return p.Position end
+    -- fallback por nome comum
+    for _, name in ipairs(AIM_FALLBACK_PARTS) do
+        local fp = char:FindFirstChild(name)
+        if fp and fp:IsA("BasePart") then return fp.Position end
+    end
+    -- fallback total: centroide de todas as BaseParts
+    local sum, cnt = Vector3.zero, 0
+    for _, bp in ipairs(char:GetDescendants()) do
+        if bp:IsA("BasePart") then sum = sum + bp.Position; cnt += 1 end
+    end
+    if cnt > 0 then return sum / cnt end
+    return nil
+end
+
+-- ── ESP POOL ─────────────────────────────────────────────────
 local function esp_alloc(pl)
     local e = {
         box      = new_draw("Square", {Visible=false,Thickness=1.5,Filled=false,Color=cfg.esp_color}),
@@ -164,13 +329,14 @@ local function esp_free(pl)
     e.box:Remove(); e.name_lbl:Remove(); e.dist_lbl:Remove()
     e.hp_bg:Remove(); e.hp_bar:Remove()
     esp_pool[pl] = nil
+    hp_cache[pl] = nil
 end
 
 conn("esp_leave", Players.PlayerRemoving:Connect(function(pl)
     esp_free(pl)
-    spawn_tick_cache[pl] = nil
 end))
 
+-- ── UPDATE ESP ───────────────────────────────────────────────
 local function update_esp()
     if not cfg.esp_enabled then
         for _, e in pairs(esp_pool) do esp_hide(e) end
@@ -186,81 +352,118 @@ local function update_esp()
             if esp_pool[pl] then esp_hide(esp_pool[pl]) end
             continue
         end
+
         local char = pl.Character
-        local root = get_root(char)
-        local hum  = get_hum(char)
-        if not char or not root or not hum or hum.Health <= 0 then
+        if not char then
             if esp_pool[pl] then esp_hide(esp_pool[pl]) end
             continue
         end
-        local dist = lp_root and (root.Position - lp_root.Position).Magnitude or 0
+
+        local hum = get_hum(char)
+
+        -- verifica vida de forma universal
+        if not char_is_alive(char, hum) then
+            if esp_pool[pl] then esp_hide(esp_pool[pl]) end
+            hp_cache[pl] = nil
+            continue
+        end
+
+        -- posição de referência para distância (anchor point universal)
+        local anchor_pos
+        do
+            local root = get_root(char)
+            if root then
+                anchor_pos = root.Position
+            else
+                -- sem HumanoidRootPart: centroide
+                local sum, cnt = Vector3.zero, 0
+                for _, bp in ipairs(char:GetDescendants()) do
+                    if bp:IsA("BasePart") then sum = sum + bp.Position; cnt += 1 end
+                end
+                anchor_pos = cnt > 0 and (sum / cnt) or nil
+            end
+        end
+
+        if not anchor_pos then
+            if esp_pool[pl] then esp_hide(esp_pool[pl]) end
+            continue
+        end
+
+        local dist = lp_root and (anchor_pos - lp_root.Position).Magnitude or 0
         if dist > cfg.esp_max_dist then
             if esp_pool[pl] then esp_hide(esp_pool[pl]) end
             continue
         end
-        local ok_bb, bb_cf, bb_size = pcall(function() return char:GetBoundingBox() end)
-        local top_w, bot_w
-        if ok_bb and bb_cf then
-            local half = Vector3.new(0, bb_size.Y/2, 0)
-            top_w = bb_cf.Position + half
-            bot_w = bb_cf.Position - half
-        else
-            top_w = root.Position + Vector3.new(0, 3, 0)
-            bot_w = root.Position - Vector3.new(0, 3.5, 0)
+
+        -- bounding box universal
+        local top_w, bot_w = get_char_bounds(char)
+        if not top_w or not bot_w then
+            if esp_pool[pl] then esp_hide(esp_pool[pl]) end
+            continue
         end
-        local tsp = w2s(top_w); local bsp = w2s(bot_w)
-        local e = esp_pool[pl] or esp_alloc(pl)
+
+        local tsp = w2s(top_w)
+        local bsp = w2s(bot_w)
+        local e   = esp_pool[pl] or esp_alloc(pl)
         if not tsp or not bsp then esp_hide(e); continue end
 
         local bh = math.abs(bsp.Y - tsp.Y)
+        if bh < 2 then esp_hide(e); continue end   -- fora de tela / muito distante
         local bw = bh * 0.55
-        local bx = (tsp.X + bsp.X)/2 - bw/2
+        local bx = (tsp.X + bsp.X) / 2 - bw / 2
         local by = math.min(tsp.Y, bsp.Y)
 
+        -- box
         if cfg.esp_boxes then
-            e.box.Position=Vector2.new(bx,by); e.box.Size=Vector2.new(bw,bh)
-            e.box.Color=cfg.esp_color; e.box.Visible=true
-        else e.box.Visible=false end
+            e.box.Position = Vector2.new(bx, by)
+            e.box.Size     = Vector2.new(bw, bh)
+            e.box.Color    = cfg.esp_color
+            e.box.Visible  = true
+        else e.box.Visible = false end
 
+        -- nome
         if cfg.esp_names then
-            e.name_lbl.Position=Vector2.new(bx+bw/2, by-16)
-            e.name_lbl.Text=pl.DisplayName; e.name_lbl.Visible=true
-        else e.name_lbl.Visible=false end
+            e.name_lbl.Position = Vector2.new(bx + bw/2, by - 16)
+            e.name_lbl.Text     = pl.DisplayName
+            e.name_lbl.Visible  = true
+        else e.name_lbl.Visible = false end
 
+        -- distância
         if cfg.esp_dist then
-            e.dist_lbl.Position=Vector2.new(bx+bw/2, by+bh+2)
-            e.dist_lbl.Text=string.format("%.0fm", dist); e.dist_lbl.Visible=true
-        else e.dist_lbl.Visible=false end
+            e.dist_lbl.Position = Vector2.new(bx + bw/2, by + bh + 2)
+            e.dist_lbl.Text     = string.format("%.0fm", dist)
+            e.dist_lbl.Visible  = true
+        else e.dist_lbl.Visible = false end
 
+        -- health bar universal
         if cfg.esp_health then
-            local max_hp  = 100
-            local dmg_scr = char:FindFirstChild("DamageScr")
-            local dmg_val = dmg_scr and dmg_scr:FindFirstChild("Damage")
-            local r
-            if dmg_val then
-                local st = char:GetAttribute("SpawnedTick") or 0
-                if spawn_tick_cache[pl] ~= st then
-                    spawn_tick_cache[pl] = st
-                    dmg_val.Value = 0
-                end
-                r = math.clamp(1 - dmg_val.Value / max_hp, 0, 1)
-            else
-                local real_max = hum.MaxHealth > 0 and hum.MaxHealth or max_hp
-                r = math.clamp(hum.Health / real_max, 0, 1)
-            end
-            local bh_ = math.max(bh * r, 1)
+            local r   = resolve_hp(pl, char, hum)
             local bx_ = bx - 7
-            e.hp_bg.Position=Vector2.new(bx_, by)
-            e.hp_bg.Size=Vector2.new(4, bh)
-            e.hp_bg.Visible=true
-            e.hp_bar.Position=Vector2.new(bx_, by + bh - bh_)
-            e.hp_bar.Size=Vector2.new(4, bh_)
-            e.hp_bar.Color=Color3.fromRGB(
-                math.floor(50  + 170 * (1 - r) + 0.5),
-                math.floor(220 * r              + 0.5),
-                50)
-            e.hp_bar.Visible=true
-        else e.hp_bg.Visible=false; e.hp_bar.Visible=false end
+
+            e.hp_bg.Position = Vector2.new(bx_, by)
+            e.hp_bg.Size     = Vector2.new(4, bh)
+            e.hp_bg.Visible  = true
+
+            if r ~= nil then
+                -- ratio conhecido — cor verde→vermelho
+                local bh_ = math.max(bh * r, 1)
+                e.hp_bar.Position = Vector2.new(bx_, by + bh - bh_)
+                e.hp_bar.Size     = Vector2.new(4, bh_)
+                e.hp_bar.Color    = Color3.fromRGB(
+                    math.floor(50  + 170 * (1 - r) + 0.5),
+                    math.floor(220 * r              + 0.5),
+                    50)
+            else
+                -- HP desconhecido — barra cinza cheia (vivo mas sem dado)
+                e.hp_bar.Position = Vector2.new(bx_, by)
+                e.hp_bar.Size     = Vector2.new(4, bh)
+                e.hp_bar.Color    = Color3.fromRGB(130, 130, 130)
+            end
+            e.hp_bar.Visible = true
+        else
+            e.hp_bg.Visible  = false
+            e.hp_bar.Visible = false
+        end
     end
 end
 
@@ -291,11 +494,14 @@ local function get_aim_target()
         if pl == lp then continue end
         if cfg.aim_teamcheck and pl.Team == lp_team and pl.Team ~= nil then continue end
         local char = pl.Character
-        local hum  = get_hum(char)
-        if not hum or hum.Health <= 0 then continue end
-        local part = char and char:FindFirstChild(cfg.aim_part)
-        if not part then continue end
-        local sp = w2s(part.Position)
+        if not char then continue end
+        local hum = get_hum(char)
+        -- verifica vida de forma universal (mesmo critério do ESP)
+        if not char_is_alive(char, hum) then continue end
+        -- posição de mira universal: parte preferida com fallback em cascata
+        local aim_pos = get_aim_pos(char, cfg.aim_part)
+        if not aim_pos then continue end
+        local sp = w2s(aim_pos)
         if not sp then continue end
         local d = (sp - center).Magnitude
         if d < cfg.aim_fov and d < best_d then
@@ -684,7 +890,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v8.0")
+    info_row(p, "Versão GUI", "v8.1")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     info_row(p, "Abrir/Fechar", "RSHIFT")
