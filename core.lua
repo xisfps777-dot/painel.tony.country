@@ -1,5 +1,5 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v6.7
--- v6.7: RSHIFT abre/fecha o painel (animado) + cursor próprio com mouse livre enquanto aberto
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v6.8
+-- v6.8: RSHIFT abre/fecha o painel (animado) + cursor próprio com mouse livre enquanto aberto
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -520,7 +520,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v6.7")
+    info_row(p, "Versão GUI", "v6.8")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     info_row(p, "Abrir/Fechar", "RSHIFT")
@@ -736,50 +736,49 @@ local modal = mi("TextButton", {
     Size=UDim2.new(0,0,0,0), BackgroundTransparency=1, Text="", Modal=false,
 }, sg)
 
--- cursor próprio (Drawing): não depende do ícone do jogo, que pode estar
--- escondido/transparente. Ponta da seta = posição exata do mouse.
-local cur_fill, cur_line, cur_tri
+-- cursor próprio feito de Frames (renderiza junto com o painel, num ScreenGui
+-- separado com DisplayOrder alto). Preto com borda vermelha. A ponta da seta
+-- (0,0) é a posição exata do mouse.
+local cur_gui = mi("ScreenGui", {
+    Name=GUI_NAME.."c",
+    ResetOnSpawn=false,
+    IgnoreGuiInset=true,
+    ZIndexBehavior=Enum.ZIndexBehavior.Sibling,
+    DisplayOrder=1000,
+}, lp:WaitForChild("PlayerGui"))
+local cur_root = mi("Frame", {
+    Size=UDim2.new(0,0,0,0), BackgroundTransparency=1,
+    BorderSizePixel=0, Visible=false,
+}, cur_gui)
+
 do
-    local ok = pcall(function()
-        cur_fill = Drawing.new("Triangle")
-        cur_line = Drawing.new("Triangle")
-    end)
-    cur_tri = ok and cur_fill ~= nil and cur_line ~= nil
-    if cur_tri then
-        cur_fill.Filled = true;  cur_fill.Color = Color3.new(1,1,1)
-        cur_fill.ZIndex = 1001;  cur_fill.Visible = false
-        cur_line.Filled = false; cur_line.Color = Color3.new(0,0,0)
-        cur_line.Thickness = 1.5; cur_line.ZIndex = 1000; cur_line.Visible = false
-    else
-        pcall(function() if cur_fill then cur_fill:Remove() end end)
-        pcall(function() if cur_line then cur_line:Remove() end end)
-        cur_line = nil
-        cur_fill = Drawing.new("Circle")
-        cur_fill.Radius = 4; cur_fill.Filled = true
-        cur_fill.Color = Color3.new(1,1,1); cur_fill.ZIndex = 1001
-        cur_fill.Visible = false
+    local H, K = 17, 12                      -- altura total / ponto mais largo
+    local BORDER = Color3.fromRGB(220,20,20) -- vermelho
+    local FILL   = Color3.new(0,0,0)         -- preto
+    local function span(y)                   -- largura do triângulo na linha y
+        if y <= K then return y end
+        return K * (H - y) / (H - K)
+    end
+    local function row(x, y, w, color, z)
+        mi("Frame", {
+            Position=UDim2.fromOffset(x, y), Size=UDim2.fromOffset(w, 1),
+            BackgroundColor3=color, BorderSizePixel=0, ZIndex=z,
+        }, cur_root)
+    end
+    for y = -1, H + 1 do                     -- camada da borda (vermelha)
+        row(-1, y, math.max(span(y), 0) + 3, BORDER, 1)
+    end
+    for y = 0, H do                          -- camada do preenchimento (preta)
+        row(0, y, math.max(1, math.floor(span(y) + 0.5)), FILL, 2)
     end
 end
 
 local function draw_cursor(show)
-    if not cur_fill then return end
-    if not show then
-        cur_fill.Visible = false
-        if cur_line then cur_line.Visible = false end
-        return
+    cur_root.Visible = show
+    if show then
+        local m = UserInputService:GetMouseLocation()
+        cur_root.Position = UDim2.fromOffset(m.X, m.Y)
     end
-    local m = UserInputService:GetMouseLocation()
-    if cur_tri then
-        local a = Vector2.new(m.X, m.Y)
-        local b = Vector2.new(m.X, m.Y + 17)
-        local c = Vector2.new(m.X + 12, m.Y + 12)
-        cur_fill.PointA = a; cur_fill.PointB = b; cur_fill.PointC = c
-        cur_line.PointA = a; cur_line.PointB = b; cur_line.PointC = c
-        cur_line.Visible = true
-    else
-        cur_fill.Position = m
-    end
-    cur_fill.Visible = true
 end
 
 local cursor_held = false
@@ -881,8 +880,7 @@ local function destruct()
     table.clear(esp_pool)
     table.clear(desc_cache)
     pcall(function() fov_circle:Remove() end)
-    pcall(function() cur_fill:Remove() end)
-    pcall(function() if cur_line then cur_line:Remove() end end)
+    pcall(function() cur_gui:Destroy() end)
     pcall(function() sg:Destroy() end)
     getgenv().TC_LOADED   = nil
     getgenv().TC_DESTRUCT = nil
