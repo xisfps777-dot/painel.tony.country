@@ -1,5 +1,5 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v7.5
--- v7.5: fix barra de HP (MaxHealth=0 guard)
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v7.6
+-- v7.6: barra de HP lê DamageScr.Damage do Arsenal; fallback hum.Health para outros jogos
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -228,17 +228,25 @@ local function update_esp()
         else e.dist_lbl.Visible=false end
 
         if cfg.esp_health then
-            -- guard: MaxHealth pode ser 0 no spawn ou em jogos customizados
-            local max_hp = hum.MaxHealth > 0 and hum.MaxHealth or 100
-            local r      = math.clamp(hum.Health / max_hp, 0, 1)
-            local bh_    = math.max(bh * r, 1)   -- mínimo 1px pra não sumir com HP baixíssimo
-            local bx_    = bx - 7
+            -- Arsenal: HP real = 100 - DamageScr.Damage (Humanoid.Health fica travado em 100)
+            -- fallback para hum.Health em outros jogos
+            local max_hp  = 100
+            local dmg_scr = char:FindFirstChild("DamageScr")
+            local dmg_val = dmg_scr and dmg_scr:FindFirstChild("Damage")
+            local r
+            if dmg_val then
+                r = math.clamp(1 - dmg_val.Value / max_hp, 0, 1)
+            else
+                local real_max = hum.MaxHealth > 0 and hum.MaxHealth or max_hp
+                r = math.clamp(hum.Health / real_max, 0, 1)
+            end
+            local bh_ = math.max(bh * r, 1)
+            local bx_ = bx - 7
             e.hp_bg.Position=Vector2.new(bx_, by)
             e.hp_bg.Size=Vector2.new(4, bh)
             e.hp_bg.Visible=true
             e.hp_bar.Position=Vector2.new(bx_, by + bh - bh_)
             e.hp_bar.Size=Vector2.new(4, bh_)
-            -- verde → amarelo → vermelho conforme o HP cai
             e.hp_bar.Color=Color3.fromRGB(
                 math.floor(50  + 170 * (1 - r) + 0.5),
                 math.floor(220 * r              + 0.5),
@@ -664,7 +672,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v7.5")
+    info_row(p, "Versão GUI", "v7.6")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     info_row(p, "Abrir/Fechar", "RSHIFT")
