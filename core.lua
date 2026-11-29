@@ -1,5 +1,5 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v6.4
--- v6.4: LSHIFT abre/fecha o painel (animado)
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v6.5
+-- v6.5: LSHIFT abre/fecha o painel (animado) + cursor livre sobre o painel
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -520,7 +520,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v6.4")
+    info_row(p, "Versão GUI", "v6.5")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     info_row(p, "Abrir/Fechar", "LSHIFT")
@@ -724,42 +724,97 @@ end
 
 switch_tab("Início")
 
--- ── TOGGLE DA GUI (LSHIFT) ────────────────────────────────────
-local OPEN_SIZE = UDim2.new(0, 560, 0, 420)
-local gui_open  = true
-local gui_busy  = false
-local saved_pos = main.Position
+-- ── TOGGLE DA GUI (LSHIFT) + CURSOR ───────────────────────────
+local OPEN_SIZE   = UDim2.new(0, 560, 0, 420)
+local gui_open    = true
+local gui_busy    = false
+local saved_pos   = main.Position
+local last_toggle = 0
+
+-- botão Modal invisível: libera o mouse em jogos com câmera/mouse travado
+local modal = mi("TextButton", {
+    Size=UDim2.new(0,0,0,0), BackgroundTransparency=1, Text="", Modal=false,
+}, sg)
+
+local cursor_held = false
+local prev_icon   = true
+
+local function cursor_release()
+    if not cursor_held then return end
+    cursor_held = false
+    modal.Modal = false
+    UserInputService.MouseIconEnabled = prev_icon
+end
+
+local function cursor_hold()
+    if not cursor_held then
+        cursor_held = true
+        prev_icon   = UserInputService.MouseIconEnabled
+    end
+    modal.Modal = true
+    UserInputService.MouseIconEnabled = true
+    UserInputService.MouseBehavior    = Enum.MouseBehavior.Default
+end
+
+local function mouse_over_gui()
+    if not gui_open or not main.Visible then return false end
+    local m  = UserInputService:GetMouseLocation()
+    local ap = main.AbsolutePosition
+    local as = main.AbsoluteSize
+    return m.X >= ap.X and m.X <= ap.X + as.X
+       and m.Y >= ap.Y and m.Y <= ap.Y + as.Y
+end
 
 local function set_gui(state)
     if gui_busy or state == gui_open then return end
     gui_busy = true
     gui_open = state
+    task.delay(0.32, function() gui_busy = false end)
 
     if state then
         main.Visible = true
-        local t_ = tw(main, {Size = OPEN_SIZE, Position = saved_pos},
+        tw(main, {Size = OPEN_SIZE, Position = saved_pos},
             0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-        t_.Completed:Connect(function() gui_busy = false end)
     else
+        cursor_release()
         saved_pos = main.Position  -- guarda onde você arrastou o painel
         local center = UDim2.new(
             saved_pos.X.Scale, saved_pos.X.Offset + OPEN_SIZE.X.Offset / 2,
             saved_pos.Y.Scale, saved_pos.Y.Offset + OPEN_SIZE.Y.Offset / 2
         )
-        local t_ = tw(main, {Size = UDim2.new(0, 0, 0, 0), Position = center},
+        tw(main, {Size = UDim2.new(0, 0, 0, 0), Position = center},
             0.25, Enum.EasingStyle.Back, Enum.EasingDirection.In)
-        t_.Completed:Connect(function()
-            main.Visible = false
-            gui_busy = false
+        task.delay(0.26, function()
+            if not gui_open then main.Visible = false end
         end)
     end
 end
 
-conn("toggle_key", UserInputService.InputBegan:Connect(function(inp)
-    if inp.KeyCode ~= Enum.KeyCode.LeftShift then return end
+local function try_toggle()
     if UserInputService:GetFocusedTextBox() then return end  -- não dispara digitando no chat
+    local now = os.clock()
+    if now - last_toggle < 0.35 then return end
+    last_toggle = now
     set_gui(not gui_open)
+end
+
+-- gatilho 1: evento
+conn("toggle_key", UserInputService.InputBegan:Connect(function(inp)
+    if inp.KeyCode == Enum.KeyCode.LeftShift then try_toggle() end
 end))
+
+-- gatilho 2: polling (pega o shift mesmo se o jogo engolir o evento)
+-- + mantém o cursor liberado enquanto o mouse estiver sobre o painel
+local STEP_NAME = "tc_"..CONN_TAG
+local shift_was = false
+RunService:BindToRenderStep(STEP_NAME, Enum.RenderPriority.Last.Value + 1, function()
+    local down = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+    if down and not shift_was then try_toggle() end
+    shift_was = down
+
+    if mouse_over_gui() then cursor_hold() else cursor_release() end
+end)
+conn("cursor_step", {Disconnect = function() RunService:UnbindFromRenderStep(STEP_NAME) end})
 
 -- ── MAIN LOOP ─────────────────────────────────────────────────
 conn("main_loop", RunService.RenderStepped:Connect(function()
@@ -778,6 +833,7 @@ end))
 
 -- ── DESTRUCT ──────────────────────────────────────────────────
 local function destruct()
+    pcall(cursor_release)
     for _, c in pairs(connections) do
         if c then pcall(function() c:Disconnect() end) end
     end
