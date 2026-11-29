@@ -1,5 +1,5 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v6.5
--- v6.5: LSHIFT abre/fecha o painel (animado) + cursor livre sobre o painel
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v6.7
+-- v6.7: RSHIFT abre/fecha o painel (animado) + cursor próprio com mouse livre enquanto aberto
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -520,10 +520,10 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v6.5")
+    info_row(p, "Versão GUI", "v6.7")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
-    info_row(p, "Abrir/Fechar", "LSHIFT")
+    info_row(p, "Abrir/Fechar", "RSHIFT")
     sec(p, "QUICK TOGGLES")
     make_toggle(p, "ESP",        false, function(v) cfg.esp_enabled=v end)
     make_toggle(p, "Aimbot",     false, function(v) cfg.aim_enabled=v update_fov_circle() end)
@@ -724,7 +724,7 @@ end
 
 switch_tab("Início")
 
--- ── TOGGLE DA GUI (LSHIFT) + CURSOR ───────────────────────────
+-- ── TOGGLE DA GUI (RSHIFT) + CURSOR ───────────────────────────
 local OPEN_SIZE   = UDim2.new(0, 560, 0, 420)
 local gui_open    = true
 local gui_busy    = false
@@ -736,10 +736,57 @@ local modal = mi("TextButton", {
     Size=UDim2.new(0,0,0,0), BackgroundTransparency=1, Text="", Modal=false,
 }, sg)
 
+-- cursor próprio (Drawing): não depende do ícone do jogo, que pode estar
+-- escondido/transparente. Ponta da seta = posição exata do mouse.
+local cur_fill, cur_line, cur_tri
+do
+    local ok = pcall(function()
+        cur_fill = Drawing.new("Triangle")
+        cur_line = Drawing.new("Triangle")
+    end)
+    cur_tri = ok and cur_fill ~= nil and cur_line ~= nil
+    if cur_tri then
+        cur_fill.Filled = true;  cur_fill.Color = Color3.new(1,1,1)
+        cur_fill.ZIndex = 1001;  cur_fill.Visible = false
+        cur_line.Filled = false; cur_line.Color = Color3.new(0,0,0)
+        cur_line.Thickness = 1.5; cur_line.ZIndex = 1000; cur_line.Visible = false
+    else
+        pcall(function() if cur_fill then cur_fill:Remove() end end)
+        pcall(function() if cur_line then cur_line:Remove() end end)
+        cur_line = nil
+        cur_fill = Drawing.new("Circle")
+        cur_fill.Radius = 4; cur_fill.Filled = true
+        cur_fill.Color = Color3.new(1,1,1); cur_fill.ZIndex = 1001
+        cur_fill.Visible = false
+    end
+end
+
+local function draw_cursor(show)
+    if not cur_fill then return end
+    if not show then
+        cur_fill.Visible = false
+        if cur_line then cur_line.Visible = false end
+        return
+    end
+    local m = UserInputService:GetMouseLocation()
+    if cur_tri then
+        local a = Vector2.new(m.X, m.Y)
+        local b = Vector2.new(m.X, m.Y + 17)
+        local c = Vector2.new(m.X + 12, m.Y + 12)
+        cur_fill.PointA = a; cur_fill.PointB = b; cur_fill.PointC = c
+        cur_line.PointA = a; cur_line.PointB = b; cur_line.PointC = c
+        cur_line.Visible = true
+    else
+        cur_fill.Position = m
+    end
+    cur_fill.Visible = true
+end
+
 local cursor_held = false
 local prev_icon   = true
 
 local function cursor_release()
+    draw_cursor(false)
     if not cursor_held then return end
     cursor_held = false
     modal.Modal = false
@@ -752,17 +799,9 @@ local function cursor_hold()
         prev_icon   = UserInputService.MouseIconEnabled
     end
     modal.Modal = true
-    UserInputService.MouseIconEnabled = true
+    UserInputService.MouseIconEnabled = false          -- só o cursor próprio aparece
     UserInputService.MouseBehavior    = Enum.MouseBehavior.Default
-end
-
-local function mouse_over_gui()
-    if not gui_open or not main.Visible then return false end
-    local m  = UserInputService:GetMouseLocation()
-    local ap = main.AbsolutePosition
-    local as = main.AbsoluteSize
-    return m.X >= ap.X and m.X <= ap.X + as.X
-       and m.Y >= ap.Y and m.Y <= ap.Y + as.Y
+    draw_cursor(true)
 end
 
 local function set_gui(state)
@@ -800,19 +839,19 @@ end
 
 -- gatilho 1: evento
 conn("toggle_key", UserInputService.InputBegan:Connect(function(inp)
-    if inp.KeyCode == Enum.KeyCode.LeftShift then try_toggle() end
+    if inp.KeyCode == Enum.KeyCode.RightShift then try_toggle() end
 end))
 
 -- gatilho 2: polling (pega o shift mesmo se o jogo engolir o evento)
--- + mantém o cursor liberado enquanto o mouse estiver sobre o painel
+-- + painel aberto = mouse livre com cursor próprio; painel fechado = devolve pro jogo
 local STEP_NAME = "tc_"..CONN_TAG
 local shift_was = false
 RunService:BindToRenderStep(STEP_NAME, Enum.RenderPriority.Last.Value + 1, function()
-    local down = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+    local down = UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
     if down and not shift_was then try_toggle() end
     shift_was = down
 
-    if mouse_over_gui() then cursor_hold() else cursor_release() end
+    if gui_open and main.Visible then cursor_hold() else cursor_release() end
 end)
 conn("cursor_step", {Disconnect = function() RunService:UnbindFromRenderStep(STEP_NAME) end})
 
@@ -842,6 +881,8 @@ local function destruct()
     table.clear(esp_pool)
     table.clear(desc_cache)
     pcall(function() fov_circle:Remove() end)
+    pcall(function() cur_fill:Remove() end)
+    pcall(function() if cur_line then cur_line:Remove() end end)
     pcall(function() sg:Destroy() end)
     getgenv().TC_LOADED   = nil
     getgenv().TC_DESTRUCT = nil
