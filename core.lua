@@ -1,5 +1,5 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v7.1
--- v7.1: RSHIFT abre/fecha o painel (animado) + cursor próprio com mouse livre enquanto aberto + cor do painel ajustável (Ferramentas)
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v7.2
+-- v7.2: RSHIFT abre/fecha o painel (animado) + cursor próprio com mouse livre enquanto aberto + cor do painel ajustável (Ferramentas), cursor acompanha a cor
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -651,7 +651,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v7.1")
+    info_row(p, "Versão GUI", "v7.2")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     info_row(p, "Abrir/Fechar", "RSHIFT")
@@ -973,7 +973,7 @@ local modal = mi("TextButton", {
 }, sg)
 
 -- cursor próprio feito de Frames (renderiza junto com o painel, num ScreenGui
--- separado com DisplayOrder alto). Preto com borda vermelha. A ponta da seta
+-- separado com DisplayOrder alto). Preto com borda na cor do painel. A ponta da seta
 -- (0,0) é a posição exata do mouse.
 local cur_gui = mi("ScreenGui", {
     Name=GUI_NAME.."c",
@@ -988,24 +988,67 @@ local cur_root = mi("Frame", {
 }, cur_gui)
 
 do
-    local H, K = 17, 12                      -- altura total / ponto mais largo
-    local BORDER = Color3.fromRGB(220,20,20) -- vermelho
-    local FILL   = Color3.new(0,0,0)         -- preto
-    local function span(y)                   -- largura do triângulo na linha y
-        if y <= K then return y end
-        return K * (H - y) / (H - K)
+    -- seta clássica (com cauda) rasterizada em pixels: preenchimento preto +
+    -- borda de 1px uniforme na cor do painel. Ponta (0,0) = posição do mouse.
+    local poly = {{0,0},{0,16},{3.5,12.5},{6.5,19},{9,18},{6,11.5},{11,11.5}}
+    local GW, GH = 13, 20
+
+    local function inside(x, y)
+        local c = false
+        local n = #poly
+        for i = 1, n do
+            local a, b = poly[i], poly[i % n + 1]
+            if (a[2] > y) ~= (b[2] > y) then
+                if x < (b[1]-a[1]) * (y-a[2]) / (b[2]-a[2]) + a[1] then c = not c end
+            end
+        end
+        return c
     end
-    local function row(x, y, w, color, z)
-        mi("Frame", {
-            Position=UDim2.fromOffset(x, y), Size=UDim2.fromOffset(w, 1),
-            BackgroundColor3=color, BorderSizePixel=0, ZIndex=z,
-        }, cur_root)
+
+    local mask = {}
+    for y = 0, GH-1 do
+        mask[y] = {}
+        for x = 0, GW-1 do
+            local n = 0
+            for _, sx in ipairs({0.25, 0.75}) do
+                for _, sy in ipairs({0.25, 0.75}) do
+                    if inside(x + sx, y + sy) then n += 1 end
+                end
+            end
+            mask[y][x] = n >= 2
+        end
     end
-    for y = -1, H + 1 do                     -- camada da borda (vermelha)
-        row(-1, y, math.max(span(y), 0) + 3, BORDER, 1)
+    mask[0][0] = true                      -- garante o pixel da ponta
+
+    local function m(x, y) return mask[y] ~= nil and mask[y][x] == true end
+    local function cell(x, y)              -- 2 = preenchimento, 1 = borda, 0 = nada
+        if m(x, y) then return 2 end
+        for dx = -1, 1 do
+            for dy = -1, 1 do
+                if m(x+dx, y+dy) then return 1 end
+            end
+        end
+        return 0
     end
-    for y = 0, H do                          -- camada do preenchimento (preta)
-        row(0, y, math.max(1, math.floor(span(y) + 0.5)), FILL, 2)
+
+    local FILL = Color3.new(0,0,0)
+    for y = -1, GH do
+        local x = -1
+        while x <= GW do
+            local kind = cell(x, y)
+            local x2 = x
+            while x2 + 1 <= GW and cell(x2 + 1, y) == kind do x2 += 1 end
+            if kind ~= 0 then
+                local f = mi("Frame", {
+                    Position=UDim2.fromOffset(x, y),
+                    Size=UDim2.fromOffset(x2 - x + 1, 1),
+                    BackgroundColor3 = (kind == 2) and FILL or cfg.ui_accent,
+                    BorderSizePixel=0, ZIndex=kind,
+                }, cur_root)
+                if kind == 1 then reg(f, "BackgroundColor3") end  -- borda acompanha o tema
+            end
+            x = x2 + 1
+        end
     end
 end
 
