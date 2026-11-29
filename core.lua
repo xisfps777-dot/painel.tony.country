@@ -1,5 +1,5 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v6.8
--- v6.8: RSHIFT abre/fecha o painel (animado) + cursor próprio com mouse livre enquanto aberto
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v6.9
+-- v6.9: RSHIFT abre/fecha o painel (animado) + cursor próprio com mouse livre enquanto aberto
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -251,6 +251,7 @@ local sg = mi("ScreenGui", {
 
 local main = mi("Frame", {
     Name="Main",
+    ZIndex=2,
     Size=UDim2.new(0,560,0,420),
     Position=UDim2.new(0.5,-280,0.5,-210),
     BackgroundColor3=cfg.ui_theme,
@@ -260,25 +261,6 @@ local main = mi("Frame", {
 }, sg)
 mi("UICorner", {CornerRadius=UDim.new(0,10)}, main)
 mi("UIStroke", {Color=Color3.fromRGB(45,45,45), Thickness=1}, main)
-
--- ── DRAG ─────────────────────────────────────────────────────
-do
-    local drag, ds, fs = false, nil, nil
-    conn("db", main.InputBegan:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 then
-            drag=true; ds=inp.Position; fs=main.Position
-        end
-    end))
-    conn("dc", UserInputService.InputChanged:Connect(function(inp)
-        if drag and inp.UserInputType == Enum.UserInputType.MouseMovement then
-            local d = inp.Position - ds
-            main.Position = UDim2.new(fs.X.Scale, fs.X.Offset+d.X, fs.Y.Scale, fs.Y.Offset+d.Y)
-        end
-    end))
-    conn("de", UserInputService.InputEnded:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 then drag=false end
-    end))
-end
 
 -- ── HEADER ───────────────────────────────────────────────────
 local header = mi("Frame", {
@@ -338,6 +320,25 @@ local ping_lbl = mi("TextLabel", {
     TextColor3=cfg.ui_sub, TextSize=11, Font=Enum.Font.Gotham,
     TextXAlignment=Enum.TextXAlignment.Right,
 }, header)
+
+-- ── DRAG (só pelo cabeçalho) ──────────────────────────────────
+do
+    local drag, ds, fs = false, nil, nil
+    conn("db", header.InputBegan:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+            drag=true; ds=inp.Position; fs=main.Position
+        end
+    end))
+    conn("dc", UserInputService.InputChanged:Connect(function(inp)
+        if drag and inp.UserInputType == Enum.UserInputType.MouseMovement then
+            local d = inp.Position - ds
+            main.Position = UDim2.new(fs.X.Scale, fs.X.Offset+d.X, fs.Y.Scale, fs.Y.Offset+d.Y)
+        end
+    end))
+    conn("de", UserInputService.InputEnded:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 then drag=false end
+    end))
+end
 
 -- ── SIDEBAR ───────────────────────────────────────────────────
 local sidebar = mi("Frame", {
@@ -462,12 +463,29 @@ local function make_slider(parent, label, min_, max_, default, fmt, cb)
         BackgroundColor3=Color3.new(1,1,1), BorderSizePixel=0,
     }, track)
     mi("UICorner", {CornerRadius=UDim.new(1,0)}, knob)
+
+    -- área de clique maior que a barra (a barra tem só 4px de altura)
+    local hit = mi("TextButton", {
+        Size=UDim2.new(1,-10,0,26), Position=UDim2.new(0,5,0,20),
+        BackgroundTransparency=1, Text="", AutoButtonColor=false, ZIndex=3,
+    }, row)
+
     local dragging_sl = false
-    knob.InputBegan:Connect(function(i)
-        if i.UserInputType==Enum.UserInputType.MouseButton1 then dragging_sl=true end
-    end)
-    track.InputBegan:Connect(function(i)
-        if i.UserInputType==Enum.UserInputType.MouseButton1 then dragging_sl=true end
+    local function apply(x)
+        local abs = track.AbsolutePosition; local sz = track.AbsoluteSize
+        local t_  = math.clamp((x - abs.X)/sz.X, 0, 1)
+        local v   = math.floor(min_ + (max_-min_)*t_ + 0.5)
+        local tt  = (v-min_)/(max_-min_)
+        fill.Size     = UDim2.new(tt,0,1,0)
+        knob.Position = UDim2.new(tt,0,0.5,0)
+        val_lbl.Text  = string.format(fmt or "%d", v)
+        cb(v)
+    end
+    hit.InputBegan:Connect(function(i)
+        if i.UserInputType==Enum.UserInputType.MouseButton1 then
+            dragging_sl = true
+            apply(i.Position.X)   -- clicar já move o slider
+        end
     end)
     conn("sle_"..label, UserInputService.InputEnded:Connect(function(i)
         if i.UserInputType==Enum.UserInputType.MouseButton1 then dragging_sl=false end
@@ -475,13 +493,7 @@ local function make_slider(parent, label, min_, max_, default, fmt, cb)
     conn("slm_"..label, UserInputService.InputChanged:Connect(function(i)
         if not dragging_sl then return end
         if i.UserInputType~=Enum.UserInputType.MouseMovement then return end
-        local abs = track.AbsolutePosition; local sz = track.AbsoluteSize
-        local t_  = math.clamp((i.Position.X - abs.X)/sz.X, 0, 1)
-        local v   = math.floor(min_ + (max_-min_)*t_ + 0.5)
-        fill.Size     = UDim2.new(t_,0,1,0)
-        knob.Position = UDim2.new(t_,0,0.5,0)
-        val_lbl.Text  = string.format(fmt or "%d", v)
-        cb(v)
+        apply(i.Position.X)
     end))
 end
 
@@ -520,7 +532,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v6.8")
+    info_row(p, "Versão GUI", "v6.9")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     info_row(p, "Abrir/Fechar", "RSHIFT")
@@ -732,8 +744,10 @@ local saved_pos   = main.Position
 local last_toggle = 0
 
 -- botão Modal invisível: libera o mouse em jogos com câmera/mouse travado
+-- em tela cheia e invisível: engole os cliques pra não chegarem no jogo
 local modal = mi("TextButton", {
-    Size=UDim2.new(0,0,0,0), BackgroundTransparency=1, Text="", Modal=false,
+    Size=UDim2.new(1,0,1,0), BackgroundTransparency=1, Text="",
+    AutoButtonColor=false, Modal=false, Visible=false, ZIndex=1,
 }, sg)
 
 -- cursor próprio feito de Frames (renderiza junto com o painel, num ScreenGui
@@ -781,14 +795,20 @@ local function draw_cursor(show)
     end
 end
 
+local CAS       = game:GetService("ContextActionService")
+local SINK_NAME = "tc_sink_"..CONN_TAG
+local function sink_fn() return Enum.ContextActionResult.Sink end
+
 local cursor_held = false
 local prev_icon   = true
 
 local function cursor_release()
     draw_cursor(false)
     if not cursor_held then return end
-    cursor_held = false
-    modal.Modal = false
+    cursor_held   = false
+    modal.Modal   = false
+    modal.Visible = false
+    pcall(function() CAS:UnbindAction(SINK_NAME) end)
     UserInputService.MouseIconEnabled = prev_icon
 end
 
@@ -796,8 +816,16 @@ local function cursor_hold()
     if not cursor_held then
         cursor_held = true
         prev_icon   = UserInputService.MouseIconEnabled
+        -- sink: os cliques não chegam nas ações do jogo enquanto o painel está aberto
+        pcall(function()
+            CAS:BindActionAtPriority(SINK_NAME, sink_fn, false, 9999,
+                Enum.UserInputType.MouseButton1,
+                Enum.UserInputType.MouseButton2,
+                Enum.UserInputType.MouseButton3)
+        end)
     end
-    modal.Modal = true
+    modal.Visible = true
+    modal.Modal   = true
     UserInputService.MouseIconEnabled = false          -- só o cursor próprio aparece
     UserInputService.MouseBehavior    = Enum.MouseBehavior.Default
     draw_cursor(true)
@@ -856,7 +884,7 @@ conn("cursor_step", {Disconnect = function() RunService:UnbindFromRenderStep(STE
 
 -- ── MAIN LOOP ─────────────────────────────────────────────────
 conn("main_loop", RunService.RenderStepped:Connect(function()
-    if cfg.aim_enabled and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+    if cfg.aim_enabled and not gui_open and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
         local _, sp = get_aim_target()
         if sp then
             local vp     = cam.ViewportSize
