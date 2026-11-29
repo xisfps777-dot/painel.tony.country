@@ -1,4 +1,4 @@
--- TONY COUNTRY | Minimal Monochrome UI
+- TONY COUNTRY | Minimal Monochrome UI
 -- Interface visual independente. Sem aimbot, ESP ou funções de exploit.
 
 local Players = game:GetService("Players")
@@ -106,7 +106,7 @@ make("TextLabel", {
     Position = UDim2.fromOffset(70, 36),
     Size = UDim2.fromOffset(260, 16),
     BackgroundTransparency = 1,
-    Text = "USER INTERFACE  /  v1.0",
+    Text = LocalPlayer.DisplayName .. "  (@" .. LocalPlayer.Name .. ")",
     TextColor3 = C.muted,
     Font = Enum.Font.Gotham,
     TextSize = 9,
@@ -188,8 +188,8 @@ local divider = make("Frame", {
 
 local pages = {
     {name = "Início", icon = "⌂", description = "Visão geral da interface."},
-    {name = "Visual", icon = "◉", description = "Espaço reservado para opções visuais."},
-    {name = "Jogador", icon = "◎", description = "Espaço reservado para opções do jogador."},
+    {name = "Aimbot", icon = "◎", description = "Área visual demonstrativa de configurações de mira."},
+    {name = "ESP", icon = "◉", description = "Área visual demonstrativa de opções de destaque."},
     {name = "Configurações", icon = "⚙", description = "Personalização da interface."},
 }
 
@@ -245,7 +245,7 @@ make("TextLabel", {
     Position = UDim2.fromOffset(14, 13),
     Size = UDim2.new(1, -28, 0, 18),
     BackgroundTransparency = 1,
-    Text = "BEM-VINDO",
+    Text = "PAINEL " .. string.upper(LocalPlayer.DisplayName),
     TextColor3 = C.white,
     Font = Enum.Font.GothamBold,
     TextSize = 11,
@@ -256,7 +256,7 @@ make("TextLabel", {
     Position = UDim2.fromOffset(14, 35),
     Size = UDim2.new(1, -28, 0, 30),
     BackgroundTransparency = 1,
-    Text = "Interface monocromática pronta para personalização.",
+    Text = "Interface pronta para personalização. Os controles são apenas demonstrativos.",
     TextColor3 = C.soft,
     Font = Enum.Font.Gotham,
     TextSize = 10,
@@ -301,3 +301,4 @@ UserInputService.InputChanged:Connect(function(input)
         )
     end
 end)
+
