@@ -1,5 +1,5 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v7.0
--- v7.0: RSHIFT abre/fecha o painel (animado) + cursor próprio com mouse livre enquanto aberto
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v7.1
+-- v7.1: RSHIFT abre/fecha o painel (animado) + cursor próprio com mouse livre enquanto aberto + cor do painel ajustável (Ferramentas)
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -86,6 +86,48 @@ local cfg = {
     aim_teamcheck = false,
     cam_fov       = 70,
 }
+
+-- ── TEMA (cor do painel ajustável, salva em arquivo) ──────────
+local THEME_FILE = "tc_theme.txt"
+pcall(function()
+    if isfile and readfile and isfile(THEME_FILE) then
+        local r, g, b = readfile(THEME_FILE):match("(%d+),(%d+),(%d+)")
+        if r then
+            cfg.ui_accent = Color3.fromRGB(
+                math.clamp(tonumber(r), 0, 255),
+                math.clamp(tonumber(g), 0, 255),
+                math.clamp(tonumber(b), 0, 255))
+        end
+    end
+end)
+
+local themed, theme_fns = {}, {}
+local function reg(inst, prop)                 -- registra o que acompanha a cor do painel
+    themed[#themed+1] = {inst, prop}
+    return inst
+end
+local function apply_accent(c)
+    cfg.ui_accent = c
+    for _, t in ipairs(themed) do
+        if t[1] and t[1].Parent then pcall(function() t[1][t[2]] = c end) end
+    end
+    for _, f in ipairs(theme_fns) do pcall(f) end
+end
+local save_tok = 0
+local function save_theme()                    -- salva 0,5s depois da última mudança
+    save_tok += 1
+    local my = save_tok
+    task.delay(0.5, function()
+        if my ~= save_tok then return end
+        local c = cfg.ui_accent
+        pcall(function()
+            if writefile then
+                writefile(THEME_FILE, string.format("%d,%d,%d",
+                    math.floor(c.R*255+0.5), math.floor(c.G*255+0.5), math.floor(c.B*255+0.5)))
+            end
+        end)
+    end)
+end
 
 -- ── ESP DRAWING ───────────────────────────────────────────────
 local esp_pool   = {}
@@ -301,7 +343,7 @@ local av_f = mi("Frame", {
     ClipsDescendants=true,   -- FIX: corta o ImageLabel no limite circular
 }, header)
 mi("UICorner", {CornerRadius=UDim.new(1,0)}, av_f)
-mi("UIStroke", {Color=cfg.ui_accent, Thickness=1.5}, av_f)
+reg(mi("UIStroke", {Color=cfg.ui_accent, Thickness=1.5}, av_f), "Color")
 mi("ImageLabel", {
     Size=UDim2.new(1,0,1,0),
     BackgroundTransparency=1,
@@ -389,6 +431,7 @@ for _, name in ipairs(TABS) do
         AutomaticCanvasSize=Enum.AutomaticSize.Y,
         Visible=false,
     }, content)
+    reg(p, "ScrollBarImageColor3")
     mi("UIPadding", {
         PaddingTop=UDim.new(0,10), PaddingLeft=UDim.new(0,12),
         PaddingRight=UDim.new(0,12), PaddingBottom=UDim.new(0,10),
@@ -404,11 +447,11 @@ end
 -- ── WIDGETS ───────────────────────────────────────────────────
 local function sec(parent, text)
     local f = mi("Frame", {Size=UDim2.new(1,0,0,20), BackgroundTransparency=1}, parent)
-    mi("TextLabel", {
+    reg(mi("TextLabel", {
         Size=UDim2.new(1,0,1,0), BackgroundTransparency=1,
         Text=text, TextColor3=cfg.ui_accent, TextSize=11,
         Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left,
-    }, f)
+    }, f), "TextColor3")
 end
 
 local function make_toggle(parent, label, default, cb)
@@ -439,6 +482,9 @@ local function make_toggle(parent, label, default, cb)
             Position=state and UDim2.new(1,-18,0.5,-8) or UDim2.new(0,2,0.5,-8),
             BackgroundColor3=state and Color3.new(1,1,1) or Color3.fromRGB(150,150,150),
         }, 0.15)
+    end
+    theme_fns[#theme_fns+1] = function()
+        if state then track.BackgroundColor3 = cfg.ui_accent end
     end
     refresh()
     row.InputBegan:Connect(function(inp)
@@ -476,6 +522,7 @@ local function make_slider(parent, label, min_, max_, default, fmt, cb)
         BackgroundColor3=cfg.ui_accent, BorderSizePixel=0,
     }, track)
     mi("UICorner", {CornerRadius=UDim.new(1,0)}, fill)
+    reg(fill, "BackgroundColor3")
     local knob = mi("Frame", {
         Size=UDim2.new(0,12,0,12), AnchorPoint=Vector2.new(0.5,0.5),
         Position=UDim2.new(ratio,0,0.5,0),
@@ -529,6 +576,59 @@ local function make_btn(parent, label, color, cb)
     return btn
 end
 
+local function make_gradient_bar(parent, label, init_t, seq, on_change)
+    local row = mi("Frame", {
+        Size=UDim2.new(1,0,0,46),
+        BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
+    }, parent)
+    mi("UICorner", {CornerRadius=UDim.new(0,6)}, row)
+    mi("TextLabel", {
+        Size=UDim2.new(1,0,0,20), Position=UDim2.new(0,10,0,4),
+        BackgroundTransparency=1, Text=label, TextColor3=cfg.ui_text,
+        TextSize=12, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
+    }, row)
+    local track = mi("Frame", {
+        Size=UDim2.new(1,-20,0,10), Position=UDim2.new(0,10,0,28),
+        BackgroundColor3=Color3.new(1,1,1), BorderSizePixel=0,
+    }, row)
+    mi("UICorner", {CornerRadius=UDim.new(1,0)}, track)
+    local grad = mi("UIGradient", {Color=seq}, track)
+    local knob = mi("Frame", {
+        Size=UDim2.new(0,14,0,14), AnchorPoint=Vector2.new(0.5,0.5),
+        Position=UDim2.new(init_t,0,0.5,0),
+        BackgroundColor3=Color3.new(1,1,1), BorderSizePixel=0, ZIndex=2,
+    }, track)
+    mi("UICorner", {CornerRadius=UDim.new(1,0)}, knob)
+    mi("UIStroke", {Color=Color3.new(0,0,0), Thickness=1.5}, knob)
+
+    local hit = mi("TextButton", {
+        Size=UDim2.new(1,-10,0,26), Position=UDim2.new(0,5,0,20),
+        BackgroundTransparency=1, Text="", AutoButtonColor=false, ZIndex=3,
+    }, row)
+    local dragging = false
+    local function apply(x)
+        local abs = track.AbsolutePosition; local sz = track.AbsoluteSize
+        local t_  = math.clamp((x - abs.X)/sz.X, 0, 1)
+        knob.Position = UDim2.new(t_,0,0.5,0)
+        on_change(t_)
+    end
+    hit.InputBegan:Connect(function(i)
+        if i.UserInputType==Enum.UserInputType.MouseButton1 then
+            dragging = true; apply(i.Position.X)
+        end
+    end)
+    conn("cbe_"..label, UserInputService.InputEnded:Connect(function(i)
+        if i.UserInputType==Enum.UserInputType.MouseButton1 then dragging=false end
+    end))
+    conn("cbm_"..label, UserInputService.InputChanged:Connect(function(i)
+        if dragging and i.UserInputType==Enum.UserInputType.MouseMovement then apply(i.Position.X) end
+    end))
+    return {
+        set_seq = function(sq) grad.Color = sq end,
+        set_t   = function(t_) knob.Position = UDim2.new(math.clamp(t_,0,1),0,0.5,0) end,
+    }
+end
+
 -- ── PAGE: INÍCIO ──────────────────────────────────────────────
 do
     local p = pages["Início"]
@@ -551,7 +651,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v7.0")
+    info_row(p, "Versão GUI", "v7.1")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     info_row(p, "Abrir/Fechar", "RSHIFT")
@@ -668,6 +768,103 @@ do
             end
         end
     end)
+
+    -- ── PERSONALIZAÇÃO ──────────────────────────────────────
+    sec(p, "PERSONALIZAÇÃO")
+
+    local default_accent = Color3.fromRGB(180,20,20)
+    local V_MIN = 0.25                              -- brilho mínimo (senão some no fundo escuro)
+    local hh, ss, vv = Color3.toHSV(cfg.ui_accent)
+    vv = math.max(vv, V_MIN)
+
+    local function hexstr(c)
+        return string.format("#%02X%02X%02X",
+            math.floor(c.R*255+0.5), math.floor(c.G*255+0.5), math.floor(c.B*255+0.5))
+    end
+
+    -- prévia da cor atual
+    local prev = mi("Frame", {
+        Size=UDim2.new(1,0,0,34),
+        BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
+    }, p)
+    mi("UICorner", {CornerRadius=UDim.new(0,6)}, prev)
+    mi("TextLabel", {
+        Size=UDim2.new(0.5,0,1,0), Position=UDim2.new(0,10,0,0),
+        BackgroundTransparency=1, Text="Cor do painel", TextColor3=cfg.ui_text,
+        TextSize=12, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
+    }, prev)
+    local hex_lbl = mi("TextLabel", {
+        Size=UDim2.new(0,70,1,0), Position=UDim2.new(1,-120,0,0),
+        BackgroundTransparency=1, Text=hexstr(cfg.ui_accent), TextColor3=cfg.ui_sub,
+        TextSize=11, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Right,
+    }, prev)
+    local swatch = mi("Frame", {
+        Size=UDim2.new(0,30,0,18), Position=UDim2.new(1,-40,0.5,-9),
+        BackgroundColor3=cfg.ui_accent, BorderSizePixel=0,
+    }, prev)
+    mi("UICorner", {CornerRadius=UDim.new(0,4)}, swatch)
+    reg(swatch, "BackgroundColor3")
+    theme_fns[#theme_fns+1] = function() hex_lbl.Text = hexstr(cfg.ui_accent) end
+
+    local bar_h, bar_s, bar_v
+    local function seq2(c0, c1) return ColorSequence.new(c0, c1) end
+    local function refresh_bars()
+        bar_s.set_seq(seq2(Color3.fromHSV(hh,0,vv), Color3.fromHSV(hh,1,vv)))
+        bar_v.set_seq(seq2(Color3.fromHSV(hh,ss,V_MIN), Color3.fromHSV(hh,ss,1)))
+    end
+    local function push()
+        apply_accent(Color3.fromHSV(hh, ss, vv))
+        refresh_bars()
+        save_theme()
+    end
+
+    local hue_pts = {}
+    for k = 0, 6 do
+        hue_pts[#hue_pts+1] = ColorSequenceKeypoint.new(k/6, Color3.fromHSV(k/6, 1, 1))
+    end
+    bar_h = make_gradient_bar(p, "Matiz", hh, ColorSequence.new(hue_pts),
+        function(t_) hh = t_; push() end)
+    bar_s = make_gradient_bar(p, "Saturação", ss,
+        seq2(Color3.fromHSV(hh,0,vv), Color3.fromHSV(hh,1,vv)),
+        function(t_) ss = t_; push() end)
+    bar_v = make_gradient_bar(p, "Brilho", (vv-V_MIN)/(1-V_MIN),
+        seq2(Color3.fromHSV(hh,ss,V_MIN), Color3.fromHSV(hh,ss,1)),
+        function(t_) vv = V_MIN + (1-V_MIN)*t_; push() end)
+
+    -- cores prontas
+    local presets = {
+        Color3.fromRGB(180,20,20),   Color3.fromRGB(235,120,30), Color3.fromRGB(60,190,90),
+        Color3.fromRGB(40,190,210),  Color3.fromRGB(60,110,230), Color3.fromRGB(140,70,220),
+        Color3.fromRGB(230,70,160),
+    }
+    local prow = mi("Frame", {Size=UDim2.new(1,0,0,36), BackgroundTransparency=1}, p)
+    mi("UIListLayout", {
+        FillDirection=Enum.FillDirection.Horizontal,
+        HorizontalAlignment=Enum.HorizontalAlignment.Left,
+        VerticalAlignment=Enum.VerticalAlignment.Center,
+        Padding=UDim.new(0,6), SortOrder=Enum.SortOrder.LayoutOrder,
+    }, prow)
+    local function set_color(c)
+        hh, ss, vv = Color3.toHSV(c)
+        vv = math.max(vv, V_MIN)
+        bar_h.set_t(hh); bar_s.set_t(ss); bar_v.set_t((vv-V_MIN)/(1-V_MIN))
+        push()
+    end
+    for i, c in ipairs(presets) do
+        local b = mi("TextButton", {
+            LayoutOrder=i, Size=UDim2.new(0,30,0,30), BackgroundColor3=c,
+            BorderSizePixel=0, Text="", AutoButtonColor=false,
+        }, prow)
+        mi("UICorner", {CornerRadius=UDim.new(0,6)}, b)
+        mi("UIStroke", {Color=Color3.fromRGB(45,45,45), Thickness=1}, b)
+        b.MouseButton1Click:Connect(function() set_color(c) end)
+    end
+
+    make_btn(p, "Restaurar cor padrão", Color3.fromRGB(25,25,25), function()
+        set_color(default_accent)
+    end)
+
+    refresh_bars()
 end
 
 -- ── PAGE: DESTRUCT ────────────────────────────────────────────
@@ -689,7 +886,8 @@ do
         TextSize=15, Font=Enum.Font.GothamBold, AutoButtonColor=false,
     }, p)
     mi("UICorner", {CornerRadius=UDim.new(0,8)}, dbtn)
-    mi("UIStroke", {Color=cfg.ui_accent, Thickness=1}, dbtn)
+    reg(dbtn, "BackgroundColor3")
+    reg(mi("UIStroke", {Color=cfg.ui_accent, Thickness=1}, dbtn), "Color")
 
     local pu = true
     conn("pulse", RunService.Heartbeat:Connect(function(dt)
@@ -703,7 +901,7 @@ do
         end
     end))
     dbtn.MouseEnter:Connect(function()
-        tw(dbtn,{BackgroundColor3=Color3.fromRGB(220,20,20), BackgroundTransparency=0},0.15)
+        tw(dbtn,{BackgroundColor3=cfg.ui_accent:Lerp(Color3.new(1,1,1), 0.25), BackgroundTransparency=0},0.15)
     end)
     dbtn.MouseLeave:Connect(function()
         tw(dbtn,{BackgroundColor3=cfg.ui_accent, BackgroundTransparency=0.15},0.15)
@@ -751,6 +949,11 @@ for i, name in ipairs(TABS) do
     end)
     btn.MouseButton1Click:Connect(function() switch_tab(name) end)
     tab_btns[name] = btn
+    if is_d then
+        theme_fns[#theme_fns+1] = function()
+            if current_tab ~= name then btn.TextColor3 = cfg.ui_accent end
+        end
+    end
 end
 
 switch_tab("Início")
