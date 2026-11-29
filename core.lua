@@ -1,5 +1,5 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v7.2
--- v7.2: RSHIFT abre/fecha o painel (animado) + cursor próprio com mouse livre enquanto aberto + cor do painel ajustável (Ferramentas), cursor acompanha a cor
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v7.3
+-- v7.3: RSHIFT abre/fecha o painel (animado) + cursor próprio com mouse livre enquanto aberto + cor do painel ajustável (Ferramentas), cursor acompanha a cor
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -334,21 +334,22 @@ mi("UIStroke", {
     ApplyStrokeMode=Enum.ApplyStrokeMode.Border
 }, header)
 
--- avatar — ClipsDescendants=true no pai faz o recorte circular
+-- avatar — o recorte circular vem do UICorner na própria ImageLabel
 local av_f = mi("Frame", {
     Size=UDim2.new(0,50,0,50),
     Position=UDim2.new(0,12,0.5,-25),
     BackgroundColor3=Color3.fromRGB(30,30,30),
     BorderSizePixel=0,
-    ClipsDescendants=true,   -- FIX: corta o ImageLabel no limite circular
+    ClipsDescendants=true,
 }, header)
 mi("UICorner", {CornerRadius=UDim.new(1,0)}, av_f)
 reg(mi("UIStroke", {Color=cfg.ui_accent, Thickness=1.5}, av_f), "Color")
-mi("ImageLabel", {
+local av_img = mi("ImageLabel", {
     Size=UDim2.new(1,0,1,0),
     BackgroundTransparency=1,
     Image="rbxthumb://type=AvatarHeadShot&id="..lp.UserId.."&w=100&h=100",
 }, av_f)
+mi("UICorner", {CornerRadius=UDim.new(1,0)}, av_img)   -- FIX: arredonda a própria imagem (ClipsDescendants não recorta em círculo)
 
 mi("TextLabel", {
     Size=UDim2.new(0,250,0,22), Position=UDim2.new(0,72,0,8),
@@ -651,7 +652,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v7.2")
+    info_row(p, "Versão GUI", "v7.3")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     info_row(p, "Abrir/Fechar", "RSHIFT")
