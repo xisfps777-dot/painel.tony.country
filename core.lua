@@ -1,5 +1,5 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v7.4
--- v7.4: RSHIFT abre/fecha o painel (animado) + cursor próprio com mouse livre enquanto aberto + cor do painel ajustável (Ferramentas), cursor acompanha a cor
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v7.5
+-- v7.5: fix barra de HP (MaxHealth=0 guard)
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -10,9 +10,6 @@ getgenv().TC_LOADED = true
 pcall(function() if cleardrawcache then cleardrawcache() end end)
 
 -- ── EVASION ──────────────────────────────────────────────────
--- 1. ScreenGui com nome genérico que imita UI nativa do jogo
--- 2. sem referência a strings suspeitas no ambiente global
--- 3. scramble do nome do gui a cada execução (evita detecção por nome fixo)
 local function rand_str(n)
     local t = {}
     local chars = "abcdefghijklmnopqrstuvwxyz"
@@ -22,20 +19,13 @@ local function rand_str(n)
     end
     return table.concat(t)
 end
-local GUI_NAME  = "RobloxGui_"..rand_str(6)   -- parece UI interna
-local CONN_TAG  = rand_str(4)                  -- tag dos eventos
+local GUI_NAME  = "RobloxGui_"..rand_str(6)
+local CONN_TAG  = rand_str(4)
 
--- 4. hookfunction em Player:GetPropertyChangedSignal / game.Players.PlayerAdded
---    para esconder o LocalScript de enumerações simples
 local _rawget = rawget
 local _pairs  = pairs
 
--- 5. se o executor tiver cache de scripts (Synapse/Solara), limpa referência
---    ao módulo após load para não aparecer em getloadedmodules()
-task.defer(function()
-    -- pequeno delay para o chunk já ter terminado de carregar
-    -- getgenv().TC_LOADED permanece mas o chunk em si some do call stack
-end)
+task.defer(function() end)
 
 -- ── SERVICES ─────────────────────────────────────────────────
 local Players          = game:GetService("Players")
@@ -48,7 +38,7 @@ local cam              = workspace.CurrentCamera
 local connections      = {}
 local function conn(tag, c) connections[tag..CONN_TAG] = c end
 
--- ── CLEANUP (registrado cedo: funciona mesmo se o script falhar no meio) ──
+-- ── CLEANUP ──────────────────────────────────────────────────
 local drawings, guis, cleanups = {}, {}, {}
 local function destruct()
     for _, f in ipairs(cleanups) do pcall(f) end
@@ -87,7 +77,7 @@ local cfg = {
     cam_fov       = 70,
 }
 
--- ── TEMA (cor do painel ajustável, salva em arquivo) ──────────
+-- ── TEMA ─────────────────────────────────────────────────────
 local THEME_FILE = "tc_theme.txt"
 pcall(function()
     if isfile and readfile and isfile(THEME_FILE) then
@@ -102,7 +92,7 @@ pcall(function()
 end)
 
 local themed, theme_fns = {}, {}
-local function reg(inst, prop)                 -- registra o que acompanha a cor do painel
+local function reg(inst, prop)
     themed[#themed+1] = {inst, prop}
     return inst
 end
@@ -114,7 +104,7 @@ local function apply_accent(c)
     for _, f in ipairs(theme_fns) do pcall(f) end
 end
 local save_tok = 0
-local function save_theme()                    -- salva 0,5s depois da última mudança
+local function save_theme()
     save_tok += 1
     local my = save_tok
     task.delay(0.5, function()
@@ -130,9 +120,7 @@ local function save_theme()                    -- salva 0,5s depois da última m
 end
 
 -- ── ESP DRAWING ───────────────────────────────────────────────
-local esp_pool   = {}
-local desc_cache = {}
-local CACHE_TTL  = 2
+local esp_pool = {}
 
 local function w2s(pos)
     local ok, sp = pcall(cam.WorldToViewportPoint, cam, pos)
@@ -175,7 +163,7 @@ local function esp_free(pl)
 end
 
 conn("esp_leave", Players.PlayerRemoving:Connect(function(pl)
-    esp_free(pl); desc_cache[pl] = nil
+    esp_free(pl)
 end))
 
 local function update_esp()
@@ -183,7 +171,6 @@ local function update_esp()
         for _, e in pairs(esp_pool) do esp_hide(e) end
         return
     end
-    local now     = tick()
     local lp_char = lp.Character
     local lp_root = get_root(lp_char)
     local lp_team = lp.Team
@@ -241,11 +228,22 @@ local function update_esp()
         else e.dist_lbl.Visible=false end
 
         if cfg.esp_health then
-            local r   = math.clamp(hum.Health/hum.MaxHealth, 0, 1)
-            local bh_ = bh*r; local bx_ = bx-7
-            e.hp_bg.Position=Vector2.new(bx_,by); e.hp_bg.Size=Vector2.new(4,bh); e.hp_bg.Visible=true
-            e.hp_bar.Position=Vector2.new(bx_,by+bh-bh_); e.hp_bar.Size=Vector2.new(4,bh_)
-            e.hp_bar.Color=Color3.fromRGB(50+170*(1-r), 220*r, 50); e.hp_bar.Visible=true
+            -- guard: MaxHealth pode ser 0 no spawn ou em jogos customizados
+            local max_hp = hum.MaxHealth > 0 and hum.MaxHealth or 100
+            local r      = math.clamp(hum.Health / max_hp, 0, 1)
+            local bh_    = math.max(bh * r, 1)   -- mínimo 1px pra não sumir com HP baixíssimo
+            local bx_    = bx - 7
+            e.hp_bg.Position=Vector2.new(bx_, by)
+            e.hp_bg.Size=Vector2.new(4, bh)
+            e.hp_bg.Visible=true
+            e.hp_bar.Position=Vector2.new(bx_, by + bh - bh_)
+            e.hp_bar.Size=Vector2.new(4, bh_)
+            -- verde → amarelo → vermelho conforme o HP cai
+            e.hp_bar.Color=Color3.fromRGB(
+                math.floor(50  + 170 * (1 - r) + 0.5),
+                math.floor(220 * r              + 0.5),
+                50)
+            e.hp_bar.Visible=true
         else e.hp_bg.Visible=false; e.hp_bar.Visible=false end
     end
 end
@@ -302,7 +300,6 @@ local function tw(inst, goal, t, st, dir)
 end
 
 -- ── SCREENGUI ────────────────────────────────────────────────
--- evasion: nome genérico randomizado, não aparece como "hack" em enumerações
 local sg = mi("ScreenGui", {
     Name=GUI_NAME,
     ResetOnSpawn=false,
@@ -334,11 +331,6 @@ mi("UIStroke", {
     ApplyStrokeMode=Enum.ApplyStrokeMode.Border
 }, header)
 
--- avatar — foto quadrada recortada em círculo.
--- 1) UICorner na ImageLabel faz o recorte;
--- 2) a máscara (UIStroke na cor do header) cobre qualquer sobra nos cantos,
---    mesmo que o recorte falhe;
--- 3) o anel colorido fica por cima de tudo (e acompanha o tema).
 local AV_SIZE = UDim2.new(0,50,0,50)
 local AV_POS  = UDim2.new(0,12,0.5,-25)
 
@@ -404,7 +396,7 @@ local ping_lbl = mi("TextLabel", {
     TextXAlignment=Enum.TextXAlignment.Right,
 }, header)
 
--- ── DRAG (só pelo cabeçalho) ──────────────────────────────────
+-- ── DRAG ─────────────────────────────────────────────────────
 do
     local drag, ds, fs = false, nil, nil
     conn("db", header.InputBegan:Connect(function(inp)
@@ -552,7 +544,6 @@ local function make_slider(parent, label, min_, max_, default, fmt, cb)
     }, track)
     mi("UICorner", {CornerRadius=UDim.new(1,0)}, knob)
 
-    -- área de clique maior que a barra (a barra tem só 4px de altura)
     local hit = mi("TextButton", {
         Size=UDim2.new(1,-10,0,26), Position=UDim2.new(0,5,0,20),
         BackgroundTransparency=1, Text="", AutoButtonColor=false, ZIndex=3,
@@ -572,7 +563,7 @@ local function make_slider(parent, label, min_, max_, default, fmt, cb)
     hit.InputBegan:Connect(function(i)
         if i.UserInputType==Enum.UserInputType.MouseButton1 then
             dragging_sl = true
-            apply(i.Position.X)   -- clicar já move o slider
+            apply(i.Position.X)
         end
     end)
     conn("sle_"..label, UserInputService.InputEnded:Connect(function(i)
@@ -673,7 +664,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v7.4")
+    info_row(p, "Versão GUI", "v7.5")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     info_row(p, "Abrir/Fechar", "RSHIFT")
@@ -791,11 +782,10 @@ do
         end
     end)
 
-    -- ── PERSONALIZAÇÃO ──────────────────────────────────────
     sec(p, "PERSONALIZAÇÃO")
 
     local default_accent = Color3.fromRGB(180,20,20)
-    local V_MIN = 0.25                              -- brilho mínimo (senão some no fundo escuro)
+    local V_MIN = 0.25
     local hh, ss, vv = Color3.toHSV(cfg.ui_accent)
     vv = math.max(vv, V_MIN)
 
@@ -804,7 +794,6 @@ do
             math.floor(c.R*255+0.5), math.floor(c.G*255+0.5), math.floor(c.B*255+0.5))
     end
 
-    -- prévia da cor atual
     local prev = mi("Frame", {
         Size=UDim2.new(1,0,0,34),
         BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
@@ -853,7 +842,6 @@ do
         seq2(Color3.fromHSV(hh,ss,V_MIN), Color3.fromHSV(hh,ss,1)),
         function(t_) vv = V_MIN + (1-V_MIN)*t_; push() end)
 
-    -- cores prontas
     local presets = {
         Color3.fromRGB(180,20,20),   Color3.fromRGB(235,120,30), Color3.fromRGB(60,190,90),
         Color3.fromRGB(40,190,210),  Color3.fromRGB(60,110,230), Color3.fromRGB(140,70,220),
@@ -987,16 +975,11 @@ local gui_busy    = false
 local saved_pos   = main.Position
 local last_toggle = 0
 
--- botão Modal invisível: libera o mouse em jogos com câmera/mouse travado
--- em tela cheia e invisível: engole os cliques pra não chegarem no jogo
 local modal = mi("TextButton", {
     Size=UDim2.new(1,0,1,0), BackgroundTransparency=1, Text="",
     AutoButtonColor=false, Modal=false, Visible=false, ZIndex=1,
 }, sg)
 
--- cursor próprio feito de Frames (renderiza junto com o painel, num ScreenGui
--- separado com DisplayOrder alto). Preto com borda na cor do painel. A ponta da seta
--- (0,0) é a posição exata do mouse.
 local cur_gui = mi("ScreenGui", {
     Name=GUI_NAME.."c",
     ResetOnSpawn=false,
@@ -1010,8 +993,6 @@ local cur_root = mi("Frame", {
 }, cur_gui)
 
 do
-    -- seta clássica (com cauda) rasterizada em pixels: preenchimento preto +
-    -- borda de 1px uniforme na cor do painel. Ponta (0,0) = posição do mouse.
     local poly = {{0,0},{0,16},{3.5,12.5},{6.5,19},{9,18},{6,11.5},{11,11.5}}
     local GW, GH = 13, 20
 
@@ -1040,10 +1021,10 @@ do
             mask[y][x] = n >= 2
         end
     end
-    mask[0][0] = true                      -- garante o pixel da ponta
+    mask[0][0] = true
 
     local function m(x, y) return mask[y] ~= nil and mask[y][x] == true end
-    local function cell(x, y)              -- 2 = preenchimento, 1 = borda, 0 = nada
+    local function cell(x, y)
         if m(x, y) then return 2 end
         for dx = -1, 1 do
             for dy = -1, 1 do
@@ -1067,7 +1048,7 @@ do
                     BackgroundColor3 = (kind == 2) and FILL or cfg.ui_accent,
                     BorderSizePixel=0, ZIndex=kind,
                 }, cur_root)
-                if kind == 1 then reg(f, "BackgroundColor3") end  -- borda acompanha o tema
+                if kind == 1 then reg(f, "BackgroundColor3") end
             end
             x = x2 + 1
         end
@@ -1103,7 +1084,6 @@ local function cursor_hold()
     if not cursor_held then
         cursor_held = true
         prev_icon   = UserInputService.MouseIconEnabled
-        -- sink: os cliques não chegam nas ações do jogo enquanto o painel está aberto
         pcall(function()
             CAS:BindActionAtPriority(SINK_NAME, sink_fn, false, 9999,
                 Enum.UserInputType.MouseButton1,
@@ -1113,7 +1093,7 @@ local function cursor_hold()
     end
     modal.Visible = true
     modal.Modal   = true
-    UserInputService.MouseIconEnabled = false          -- só o cursor próprio aparece
+    UserInputService.MouseIconEnabled = false
     UserInputService.MouseBehavior    = Enum.MouseBehavior.Default
     draw_cursor(true)
 end
@@ -1132,7 +1112,7 @@ local function set_gui(state)
             0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
     else
         cursor_release()
-        saved_pos = main.Position  -- guarda onde você arrastou o painel
+        saved_pos = main.Position
         local center = UDim2.new(
             saved_pos.X.Scale, saved_pos.X.Offset + OPEN_SIZE.X.Offset / 2,
             saved_pos.Y.Scale, saved_pos.Y.Offset + OPEN_SIZE.Y.Offset / 2
@@ -1146,20 +1126,17 @@ local function set_gui(state)
 end
 
 local function try_toggle()
-    if UserInputService:GetFocusedTextBox() then return end  -- não dispara digitando no chat
+    if UserInputService:GetFocusedTextBox() then return end
     local now = os.clock()
     if now - last_toggle < 0.35 then return end
     last_toggle = now
     set_gui(not gui_open)
 end
 
--- gatilho 1: evento
 conn("toggle_key", UserInputService.InputBegan:Connect(function(inp)
     if inp.KeyCode == Enum.KeyCode.RightShift then try_toggle() end
 end))
 
--- gatilho 2: polling (pega o shift mesmo se o jogo engolir o evento)
--- + painel aberto = mouse livre com cursor próprio; painel fechado = devolve pro jogo
 local STEP_NAME = "tc_"..CONN_TAG
 local shift_was = false
 RunService:BindToRenderStep(STEP_NAME, Enum.RenderPriority.Last.Value + 1, function()
@@ -1187,7 +1164,6 @@ RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, funct
     update_fov_circle()
 end)
 conn("main_loop", {Disconnect = function() RunService:UnbindFromRenderStep(LOOP_NAME) end})
-
 
 -- ── ABERTURA ANIMADA ──────────────────────────────────────────
 main.Size     = UDim2.new(0,0,0,0)
