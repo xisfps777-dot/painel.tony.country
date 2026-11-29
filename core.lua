@@ -1,5 +1,5 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v7.7
--- v7.7: barra de HP reseta no respawn via SpawnedTick; fallback hum.Health para outros jogos
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v7.8
+-- v7.8: animação "BYE BYE <nome>" ao apertar Destruct
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -678,7 +678,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v7.7")
+    info_row(p, "Versão GUI", "v7.8")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     info_row(p, "Abrir/Fechar", "RSHIFT")
@@ -930,7 +930,76 @@ do
     dbtn.MouseLeave:Connect(function()
         tw(dbtn,{BackgroundColor3=cfg.ui_accent, BackgroundTransparency=0.15},0.15)
     end)
-    dbtn.MouseButton1Click:Connect(function() getgenv().TC_DESTRUCT() end)
+    dbtn.MouseButton1Click:Connect(function()
+        -- animação "BYE BYE <nome>" antes de destruir
+        local bye_gui = Instance.new("ScreenGui")
+        bye_gui.Name = GUI_NAME.."_bye"
+        bye_gui.ResetOnSpawn = false
+        bye_gui.IgnoreGuiInset = true
+        bye_gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        bye_gui.DisplayOrder = 9999
+        bye_gui.Parent = lp:WaitForChild("PlayerGui")
+
+        -- fundo escuro
+        local bg = Instance.new("Frame")
+        bg.Size = UDim2.new(1,0,1,0)
+        bg.BackgroundColor3 = Color3.new(0,0,0)
+        bg.BackgroundTransparency = 1
+        bg.BorderSizePixel = 0
+        bg.Parent = bye_gui
+
+        -- texto principal
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1,0,0,80)
+        lbl.Position = UDim2.new(0,0,0.5,-80)
+        lbl.BackgroundTransparency = 1
+        lbl.Text = "BYE BYE"
+        lbl.TextColor3 = cfg.ui_accent
+        lbl.TextTransparency = 1
+        lbl.TextSize = 72
+        lbl.Font = Enum.Font.GothamBold
+        lbl.TextXAlignment = Enum.TextXAlignment.Center
+        lbl.Parent = bg
+
+        -- nome do jogador
+        local lbl2 = Instance.new("TextLabel")
+        lbl2.Size = UDim2.new(1,0,0,40)
+        lbl2.Position = UDim2.new(0,0,0.5,10)
+        lbl2.BackgroundTransparency = 1
+        lbl2.Text = lp.DisplayName
+        lbl2.TextColor3 = Color3.new(1,1,1)
+        lbl2.TextTransparency = 1
+        lbl2.TextSize = 28
+        lbl2.Font = Enum.Font.Gotham
+        lbl2.TextXAlignment = Enum.TextXAlignment.Center
+        lbl2.Parent = bg
+
+        local ts = game:GetService("TweenService")
+        local ease = TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+        -- fade in fundo + texto
+        ts:Create(bg,  TweenInfo.new(0.3), {BackgroundTransparency=0.4}):Play()
+        ts:Create(lbl, ease, {TextTransparency=0}):Play()
+        task.delay(0.15, function()
+            ts:Create(lbl2, ease, {TextTransparency=0.2}):Play()
+        end)
+
+        -- leve bounce no "BYE BYE": começa grande, encolhe pro tamanho certo
+        lbl.TextSize = 90
+        ts:Create(lbl, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+            {TextSize=72}):Play()
+
+        -- depois de 1.1s fade out e destruct
+        task.delay(1.1, function()
+            ts:Create(bg,  TweenInfo.new(0.35), {BackgroundTransparency=1}):Play()
+            ts:Create(lbl, TweenInfo.new(0.35), {TextTransparency=1}):Play()
+            ts:Create(lbl2,TweenInfo.new(0.35), {TextTransparency=1}):Play()
+            task.delay(0.4, function()
+                pcall(function() bye_gui:Destroy() end)
+                getgenv().TC_DESTRUCT()
+            end)
+        end)
+    end)
 end
 
 -- ── TAB SWITCHING ─────────────────────────────────────────────
