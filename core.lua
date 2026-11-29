@@ -177,7 +177,6 @@ local pages = {
     {name = "Início", icon = "⌂", description = "Visão geral da interface."},
     {name = "Visual", icon = "◉", description = "Espaço reservado para opções visuais."},
     {name = "Jogador", icon = "◎", description = "Espaço reservado para opções do jogador."},
-    {name = "Configurações", icon = "⚙", description = "Personalização da interface."},
     {name = "Destruct", icon = "✕", description = "Fechar o painel."},
 }
 
@@ -281,7 +280,7 @@ destructStroke.Thickness = 1.4
 selectPage(pages[1], tabButtons[1])
 
 -- The button only closes this interface.
-destruct.MouseButton1Click:Connect(function()
+destruct.Activated:Connect(function()
     gui:Destroy()
 end)
 
@@ -331,7 +330,8 @@ TweenService:Create(main, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.Easin
     Position = UDim2.new(0.5, -285, 0.5, -182)
 }):Play()
 
--- Drag handle overlay: click and hold anywhere on the title bar.
+-- Drag handle: click and hold anywhere on the title bar.
+-- The handle stays above the header, while the rest of the interface remains interactive.
 local dragHandle = make("TextButton", {
     Name = "DragHandle",
     Position = UDim2.fromScale(0, 0),
@@ -344,46 +344,50 @@ local dragHandle = make("TextButton", {
 }, main)
 
 local dragging = false
-local dragStart = nil
-local startPosition = nil
-local activeInput = nil
+local dragStart = Vector2.zero
+local startPosition = main.Position
+local dragInput = nil
 
 dragHandle.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1
         or input.UserInputType == Enum.UserInputType.Touch then
         dragging = true
-        activeInput = input
         dragStart = input.Position
         startPosition = main.Position
+
+        local endedConnection
+        endedConnection = UserInputService.InputEnded:Connect(function(ended)
+            if ended == input or ended.UserInputType == Enum.UserInputType.MouseButton1 then
+                dragging = false
+                dragInput = nil
+                if endedConnection then
+                    endedConnection:Disconnect()
+                end
+            end
+        end)
+    end
+end)
+
+dragHandle.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput = input
     end
 end)
 
 UserInputService.InputChanged:Connect(function(input)
-    if not dragging then return end
-
-    local currentPosition
-    if input.UserInputType == Enum.UserInputType.MouseMovement then
-        currentPosition = input.Position
-    elseif input.UserInputType == Enum.UserInputType.Touch
-        and input == activeInput then
-        currentPosition = input.Position
+    if not dragging then
+        return
     end
 
-    if currentPosition then
-        local delta = currentPosition - dragStart
+    if input.UserInputType == Enum.UserInputType.MouseMovement
+        or (dragInput and input == dragInput) then
+        local delta = input.Position - dragStart
         main.Position = UDim2.new(
             startPosition.X.Scale,
             startPosition.X.Offset + delta.X,
             startPosition.Y.Scale,
             startPosition.Y.Offset + delta.Y
         )
-    end
-end)
-
-UserInputService.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1
-        or (input.UserInputType == Enum.UserInputType.Touch and input == activeInput) then
-        dragging = false
-        activeInput = nil
     end
 end)
