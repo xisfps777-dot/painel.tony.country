@@ -1,191 +1,303 @@
---[[
-    TONY COUNTRY — Minimal UI
-    Uso: Roblox Studio > StarterPlayer > StarterPlayerScripts > LocalScript
-    Interface visual independente. Não contém funções de exploit, ESP ou aimbot.
-]]
+-- TONY COUNTRY | Minimal Monochrome UI
+-- Interface visual independente. Sem aimbot, ESP ou funções de exploit.
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
-local player = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui")
+local LocalPlayer = Players.LocalPlayer
+local Parent = (gethui and gethui()) or game:GetService("CoreGui")
 
-local old = playerGui:FindFirstChild("TonyCountryMinimal")
-if old then
-    old:Destroy()
-end
+local old = Parent:FindFirstChild("TonyCountryMinimal")
+if old then old:Destroy() end
 
-local gui = Instance.new("ScreenGui")
-gui.Name = "TonyCountryMinimal"
-gui.ResetOnSpawn = false
-gui.IgnoreGuiInset = true
-gui.Parent = playerGui
+local C = {
+    bg = Color3.fromRGB(13, 13, 14),
+    panel = Color3.fromRGB(20, 20, 22),
+    panel2 = Color3.fromRGB(27, 27, 29),
+    line = Color3.fromRGB(48, 48, 51),
+    white = Color3.fromRGB(245, 245, 245),
+    soft = Color3.fromRGB(175, 175, 180),
+    muted = Color3.fromRGB(112, 112, 118),
+}
 
-local function make(className, props, parent)
-    local obj = Instance.new(className)
-    for key, value in pairs(props) do
-        obj[key] = value
-    end
+local function make(class, props, parent)
+    local obj = Instance.new(class)
+    for k, v in pairs(props or {}) do obj[k] = v end
     obj.Parent = parent
     return obj
 end
 
-local function round(parent, radius)
-    make("UICorner", { CornerRadius = UDim.new(0, radius) }, parent)
+local function corner(parent, radius)
+    make("UICorner", {CornerRadius = UDim.new(0, radius or 8)}, parent)
 end
 
-local function stroke(parent, color, transparency, thickness)
+local function stroke(parent, color, transparency)
     make("UIStroke", {
-        Color = color,
+        Color = color or C.line,
         Transparency = transparency or 0,
-        Thickness = thickness or 1
+        Thickness = 1
     }, parent)
 end
 
-local panel = make("Frame", {
+local gui = make("ScreenGui", {
+    Name = "TonyCountryMinimal",
+    ResetOnSpawn = false,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+}, Parent)
+
+local main = make("Frame", {
     Name = "Main",
-    AnchorPoint = Vector2.new(0.5, 0.5),
-    Position = UDim2.fromScale(0.5, 0.5),
-    Size = UDim2.fromOffset(330, 205),
-    BackgroundColor3 = Color3.fromRGB(13, 16, 22),
+    Size = UDim2.fromOffset(570, 365),
+    Position = UDim2.new(0.5, -285, 0.5, -182),
+    BackgroundColor3 = C.bg,
     BorderSizePixel = 0
 }, gui)
-round(panel, 12)
-stroke(panel, Color3.fromRGB(48, 205, 190), 0.55, 1)
+corner(main, 12)
+stroke(main, C.line, 0.12)
 
-local topLine = make("Frame", {
-    Size = UDim2.new(1, -28, 0, 2),
-    Position = UDim2.fromOffset(14, 0),
-    BackgroundColor3 = Color3.fromRGB(48, 205, 190),
+-- Header
+local header = make("Frame", {
+    Size = UDim2.new(1, 0, 0, 66),
+    BackgroundColor3 = C.panel,
     BorderSizePixel = 0
-}, panel)
-round(topLine, 2)
+}, main)
+corner(header, 12)
+make("Frame", {
+    Position = UDim2.new(0, 0, 1, -12),
+    Size = UDim2.new(1, 0, 0, 12),
+    BackgroundColor3 = C.panel,
+    BorderSizePixel = 0
+}, header)
 
 local avatar = make("ImageLabel", {
-    Name = "Avatar",
-    Position = UDim2.fromOffset(17, 17),
-    Size = UDim2.fromOffset(38, 38),
-    BackgroundColor3 = Color3.fromRGB(25, 31, 39),
+    Position = UDim2.fromOffset(17, 12),
+    Size = UDim2.fromOffset(42, 42),
+    BackgroundColor3 = C.panel2,
     BorderSizePixel = 0,
     Image = ""
-}, panel)
-round(avatar, 19)
+}, header)
+corner(avatar, 21)
+stroke(avatar, C.line, 0.1)
 
 task.spawn(function()
     local ok, image = pcall(function()
         return Players:GetUserThumbnailAsync(
-            player.UserId,
+            LocalPlayer.UserId,
             Enum.ThumbnailType.HeadShot,
             Enum.ThumbnailSize.Size100x100
         )
     end)
-    if ok then
-        avatar.Image = image
-    end
+    if ok then avatar.Image = image end
 end)
 
 make("TextLabel", {
-    Position = UDim2.fromOffset(66, 17),
-    Size = UDim2.new(1, -110, 0, 21),
+    Position = UDim2.fromOffset(70, 14),
+    Size = UDim2.fromOffset(260, 21),
     BackgroundTransparency = 1,
     Text = "TONY COUNTRY",
-    TextColor3 = Color3.fromRGB(240, 245, 248),
-    TextSize = 14,
+    TextColor3 = C.white,
     Font = Enum.Font.GothamBold,
+    TextSize = 15,
     TextXAlignment = Enum.TextXAlignment.Left
-}, panel)
+}, header)
 
 make("TextLabel", {
-    Position = UDim2.fromOffset(66, 38),
-    Size = UDim2.new(1, -110, 0, 16),
+    Position = UDim2.fromOffset(70, 36),
+    Size = UDim2.fromOffset(260, 16),
     BackgroundTransparency = 1,
-    Text = "PAINEL PERSONALIZADO",
-    TextColor3 = Color3.fromRGB(117, 132, 145),
+    Text = "USER INTERFACE  /  v1.0",
+    TextColor3 = C.muted,
+    Font = Enum.Font.Gotham,
     TextSize = 9,
-    Font = Enum.Font.GothamMedium,
     TextXAlignment = Enum.TextXAlignment.Left
-}, panel)
+}, header)
 
 local close = make("TextButton", {
-    Name = "Close",
-    AnchorPoint = Vector2.new(1, 0),
-    Position = UDim2.new(1, -14, 0, 19),
-    Size = UDim2.fromOffset(25, 25),
-    BackgroundColor3 = Color3.fromRGB(27, 34, 42),
+    Position = UDim2.new(1, -43, 0, 17),
+    Size = UDim2.fromOffset(26, 26),
+    BackgroundColor3 = C.panel2,
     Text = "×",
-    TextColor3 = Color3.fromRGB(190, 204, 213),
-    TextSize = 18,
+    TextColor3 = C.soft,
     Font = Enum.Font.Gotham,
-    AutoButtonColor = false
-}, panel)
-round(close, 7)
+    TextSize = 20,
+    AutoButtonColor = false,
+    BorderSizePixel = 0
+}, header)
+corner(close, 7)
+close.MouseButton1Click:Connect(function() gui:Destroy() end)
+
+-- Sidebar
+local sidebar = make("Frame", {
+    Position = UDim2.fromOffset(14, 80),
+    Size = UDim2.fromOffset(145, 270),
+    BackgroundColor3 = C.panel,
+    BorderSizePixel = 0
+}, main)
+corner(sidebar, 9)
+stroke(sidebar, C.line, 0.35)
+
+make("TextLabel", {
+    Position = UDim2.fromOffset(14, 13),
+    Size = UDim2.new(1, -25, 0, 15),
+    BackgroundTransparency = 1,
+    Text = "MENU",
+    TextColor3 = C.muted,
+    Font = Enum.Font.GothamBold,
+    TextSize = 9,
+    TextXAlignment = Enum.TextXAlignment.Left
+}, sidebar)
+
+local content = make("Frame", {
+    Position = UDim2.fromOffset(172, 80),
+    Size = UDim2.fromOffset(384, 270),
+    BackgroundColor3 = C.panel,
+    BorderSizePixel = 0
+}, main)
+corner(content, 9)
+stroke(content, C.line, 0.35)
+
+local pageTitle = make("TextLabel", {
+    Position = UDim2.fromOffset(18, 15),
+    Size = UDim2.new(1, -36, 0, 22),
+    BackgroundTransparency = 1,
+    Text = "INÍCIO",
+    TextColor3 = C.white,
+    Font = Enum.Font.GothamBold,
+    TextSize = 14,
+    TextXAlignment = Enum.TextXAlignment.Left
+}, content)
+
+local pageSubtitle = make("TextLabel", {
+    Position = UDim2.fromOffset(18, 39),
+    Size = UDim2.new(1, -36, 0, 18),
+    BackgroundTransparency = 1,
+    Text = "Interface limpa e organizada.",
+    TextColor3 = C.muted,
+    Font = Enum.Font.Gotham,
+    TextSize = 10,
+    TextXAlignment = Enum.TextXAlignment.Left
+}, content)
 
 local divider = make("Frame", {
-    Position = UDim2.fromOffset(14, 68),
-    Size = UDim2.new(1, -28, 0, 1),
-    BackgroundColor3 = Color3.fromRGB(39, 48, 58),
+    Position = UDim2.fromOffset(18, 68),
+    Size = UDim2.new(1, -36, 0, 1),
+    BackgroundColor3 = C.line,
     BorderSizePixel = 0
-}, panel)
+}, content)
 
-make("TextLabel", {
-    Position = UDim2.fromOffset(17, 83),
-    Size = UDim2.new(1, -34, 0, 17),
-    BackgroundTransparency = 1,
-    Text = "VISÃO GERAL",
-    TextColor3 = Color3.fromRGB(105, 123, 137),
-    TextSize = 10,
-    Font = Enum.Font.GothamBold,
-    TextXAlignment = Enum.TextXAlignment.Left
-}, panel)
+local pages = {
+    {name = "Início", icon = "⌂", description = "Visão geral da interface."},
+    {name = "Visual", icon = "◉", description = "Espaço reservado para opções visuais."},
+    {name = "Jogador", icon = "◎", description = "Espaço reservado para opções do jogador."},
+    {name = "Configurações", icon = "⚙", description = "Personalização da interface."},
+}
 
-local status = make("Frame", {
-    Position = UDim2.fromOffset(17, 111),
-    Size = UDim2.new(1, -34, 0, 48),
-    BackgroundColor3 = Color3.fromRGB(20, 26, 34),
-    BorderSizePixel = 0
-}, panel)
-round(status, 8)
-
-make("Frame", {
-    Position = UDim2.fromOffset(12, 17),
-    Size = UDim2.fromOffset(7, 7),
-    BackgroundColor3 = Color3.fromRGB(48, 205, 190),
-    BorderSizePixel = 0
-}, status)
-round(status:FindFirstChildOfClass("Frame"), 4)
-
-make("TextLabel", {
-    Position = UDim2.fromOffset(29, 0),
-    Size = UDim2.new(1, -40, 1, 0),
-    BackgroundTransparency = 1,
-    Text = "Interface carregada",
-    TextColor3 = Color3.fromRGB(218, 228, 234),
-    TextSize = 12,
-    Font = Enum.Font.GothamMedium,
-    TextXAlignment = Enum.TextXAlignment.Left
-}, status)
-
-make("TextLabel", {
-    Position = UDim2.fromOffset(17, 171),
-    Size = UDim2.new(1, -34, 0, 17),
-    BackgroundTransparency = 1,
-    Text = "TONY COUNTRY  •  MINIMAL",
-    TextColor3 = Color3.fromRGB(81, 96, 109),
-    TextSize = 9,
-    Font = Enum.Font.GothamMedium,
-    TextXAlignment = Enum.TextXAlignment.Left
-}, panel)
-
-local function setVisible()
-    panel.Visible = not panel.Visible
+local selected = nil
+local function selectPage(page, button)
+    if selected then
+        TweenService:Create(selected, TweenInfo.new(0.15), {
+            BackgroundColor3 = C.panel
+        }):Play()
+        selected.TextColor3 = C.soft
+    end
+    selected = button
+    TweenService:Create(button, TweenInfo.new(0.15), {
+        BackgroundColor3 = C.panel2
+    }):Play()
+    button.TextColor3 = C.white
+    pageTitle.Text = string.upper(page.name)
+    pageSubtitle.Text = page.description
 end
 
-close.MouseButton1Click:Connect(setVisible)
+for i, page in ipairs(pages) do
+    local btn = make("TextButton", {
+        Position = UDim2.fromOffset(9, 40 + (i - 1) * 43),
+        Size = UDim2.new(1, -18, 0, 35),
+        BackgroundColor3 = C.panel,
+        Text = page.icon .. "    " .. page.name,
+        TextColor3 = C.soft,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        AutoButtonColor = false,
+        BorderSizePixel = 0
+    }, sidebar)
+    corner(btn, 7)
+    make("UIPadding", {PaddingLeft = UDim.new(0, 11)}, btn)
+    btn.MouseButton1Click:Connect(function()
+        selectPage(page, btn)
+    end)
+    if i == 1 then selectPage(page, btn) end
+end
 
--- Animação discreta de entrada
-panel.Position = UDim2.fromScale(0.5, 0.53)
-panel.BackgroundTransparency = 1
-TweenService:Create(panel, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-    Position = UDim2.fromScale(0.5, 0.5),
-    BackgroundTransparency = 0
-}):Play()
+-- Minimal placeholder card
+local info = make("Frame", {
+    Position = UDim2.fromOffset(18, 87),
+    Size = UDim2.new(1, -36, 0, 82),
+    BackgroundColor3 = C.panel2,
+    BorderSizePixel = 0
+}, content)
+corner(info, 8)
+stroke(info, C.line, 0.45)
+
+make("TextLabel", {
+    Position = UDim2.fromOffset(14, 13),
+    Size = UDim2.new(1, -28, 0, 18),
+    BackgroundTransparency = 1,
+    Text = "BEM-VINDO",
+    TextColor3 = C.white,
+    Font = Enum.Font.GothamBold,
+    TextSize = 11,
+    TextXAlignment = Enum.TextXAlignment.Left
+}, info)
+
+make("TextLabel", {
+    Position = UDim2.fromOffset(14, 35),
+    Size = UDim2.new(1, -28, 0, 30),
+    BackgroundTransparency = 1,
+    Text = "Interface monocromática pronta para personalização.",
+    TextColor3 = C.soft,
+    Font = Enum.Font.Gotham,
+    TextSize = 10,
+    TextWrapped = true,
+    TextXAlignment = Enum.TextXAlignment.Left
+}, info)
+
+make("TextLabel", {
+    Position = UDim2.new(0, 18, 1, -27),
+    Size = UDim2.new(1, -36, 0, 13),
+    BackgroundTransparency = 1,
+    Text = "TONY COUNTRY  •  MONOCHROME",
+    TextColor3 = C.muted,
+    Font = Enum.Font.Gotham,
+    TextSize = 8,
+    TextXAlignment = Enum.TextXAlignment.Left
+}, content)
+
+-- Drag window
+local dragging, dragStart, startPos
+header.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPos = main.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+            end
+        end)
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch) then
+        local delta = input.Position - dragStart
+        main.Position = UDim2.new(
+            startPos.X.Scale, startPos.X.Offset + delta.X,
+            startPos.Y.Scale, startPos.Y.Offset + delta.Y
+        )
+    end
+end)
