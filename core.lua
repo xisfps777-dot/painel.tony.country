@@ -178,9 +178,13 @@ local pages = {
     {name = "Visual", icon = "◉", description = "Espaço reservado para opções visuais."},
     {name = "Jogador", icon = "◎", description = "Espaço reservado para opções do jogador."},
     {name = "Configurações", icon = "⚙", description = "Personalização da interface."},
+    {name = "Destruct", icon = "✕", description = "Fechar o painel."},
 }
 
+local info, destruct
 local selected = nil
+local tabButtons = {}
+local destructPage = false
 local function selectPage(page, button)
     if selected then
         TweenService:Create(selected, TweenInfo.new(0.15), {
@@ -195,6 +199,9 @@ local function selectPage(page, button)
     button.TextColor3 = C.white
     pageTitle.Text = string.upper(page.name)
     pageSubtitle.Text = page.description
+    destructPage = (page.name == "Destruct")
+    info.Visible = not destructPage
+    destruct.Visible = destructPage
 end
 
 for i, page in ipairs(pages) do
@@ -215,11 +222,11 @@ for i, page in ipairs(pages) do
     btn.MouseButton1Click:Connect(function()
         selectPage(page, btn)
     end)
-    if i == 1 then selectPage(page, btn) end
+    tabButtons[i] = btn
 end
 
 -- Minimal placeholder card
-local info = make("Frame", {
+info = make("Frame", {
     Position = UDim2.fromOffset(18, 87),
     Size = UDim2.new(1, -36, 0, 82),
     BackgroundColor3 = C.panel2,
@@ -251,22 +258,26 @@ make("TextLabel", {
     TextXAlignment = Enum.TextXAlignment.Left
 }, info)
 
-local destruct = make("TextButton", {
-    Position = UDim2.new(0, 18, 1, -82),
-    Size = UDim2.new(1, -36, 0, 54),
+destruct = make("TextButton", {
+    Position = UDim2.fromOffset(18, 105),
+    Size = UDim2.new(1, -36, 0, 58),
+    Visible = false,
     ZIndex = 20,
     BackgroundColor3 = Color3.fromRGB(145, 20, 25),
+    BackgroundTransparency = 0.18,
     Text = "DESTRUCT",
     TextColor3 = Color3.fromRGB(255, 255, 255),
     Font = Enum.Font.GothamBlack,
     TextSize = 16,
     AutoButtonColor = false,
-    BorderSizePixel = 0,
-    ZIndex = 20
+    BorderSizePixel = 0
 }, content)
 corner(destruct, 9)
 local destructStroke = stroke(destruct, Color3.fromRGB(255, 75, 80), 0.15)
 destructStroke.Thickness = 1.4
+
+-- Select the initial page after its page elements exist.
+selectPage(pages[1], tabButtons[1])
 
 -- The button only closes this interface.
 destruct.MouseButton1Click:Connect(function()
@@ -317,25 +328,38 @@ TweenService:Create(main, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.Easin
     Position = UDim2.new(0.5, -285, 0.5, -182)
 }):Play()
 
--- Drag window
-local dragging, dragStart, startPos
+-- Drag window: grab the top bar and move the whole panel.
+local dragging = false
+local dragInput = nil
+local dragStart = nil
+local startPos = nil
+
 header.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1
         or input.UserInputType == Enum.UserInputType.Touch then
         dragging = true
         dragStart = input.Position
         startPos = main.Position
+
         input.Changed:Connect(function()
             if input.UserInputState == Enum.UserInputState.End then
                 dragging = false
+                dragInput = nil
             end
         end)
     end
 end)
 
+header.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput = input
+    end
+end)
+
 UserInputService.InputChanged:Connect(function(input)
-    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-        or input.UserInputType == Enum.UserInputType.Touch) then
+    if dragging and (input == dragInput
+        or input.UserInputType == Enum.UserInputType.MouseMovement) then
         local delta = input.Position - dragStart
         main.Position = UDim2.new(
             startPos.X.Scale, startPos.X.Offset + delta.X,
@@ -343,4 +367,3 @@ UserInputService.InputChanged:Connect(function(input)
         )
     end
 end)
-
