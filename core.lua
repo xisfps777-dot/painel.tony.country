@@ -1,5 +1,5 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v7.8
--- v7.8: animação "BYE BYE <nome>" ao apertar Destruct
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v7.9
+-- v7.9: aimbot melhorado — curva de aceleração + prediction de velocidade
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -71,7 +71,9 @@ local cfg = {
     teamcheck     = false,
     aim_enabled   = false,
     aim_fov       = 120,
-    aim_smooth    = 0.18,
+    aim_smooth    = 0.85,   -- v7.9: default mais agressivo (era 0.18)
+    aim_predict   = true,   -- v7.9: compensação de velocidade do alvo
+    aim_accel     = 0.6,    -- v7.9: expoente da curva (0.3=snap puro, 0.9=linear)
     aim_part      = "Head",
     aim_teamcheck = false,
     cam_fov       = 70,
@@ -121,7 +123,7 @@ end
 
 -- ── ESP DRAWING ───────────────────────────────────────────────
 local esp_pool        = {}
-local spawn_tick_cache = {}   -- [pl] = último SpawnedTick visto; zera damage local no respawn
+local spawn_tick_cache = {}
 
 local function w2s(pos)
     local ok, sp = pcall(cam.WorldToViewportPoint, cam, pos)
@@ -235,11 +237,10 @@ local function update_esp()
             local dmg_val = dmg_scr and dmg_scr:FindFirstChild("Damage")
             local r
             if dmg_val then
-                -- Arsenal: SpawnedTick muda a cada respawn — zera o damage local
                 local st = char:GetAttribute("SpawnedTick") or 0
                 if spawn_tick_cache[pl] ~= st then
                     spawn_tick_cache[pl] = st
-                    dmg_val.Value = 0   -- força reset local; servidor vai sobrescrever em ms
+                    dmg_val.Value = 0
                 end
                 r = math.clamp(1 - dmg_val.Value / max_hp, 0, 1)
             else
@@ -275,6 +276,10 @@ local function update_fov_circle()
     fov_circle.Radius   = cfg.aim_fov
     fov_circle.Visible  = cfg.aim_enabled
 end
+
+-- ── AIM STATE ─────────────────────────────────────────────────
+local aim_last_sp = nil   -- última screen pos do target (para prediction)
+local aim_last_t  = 0     -- tick do último frame com target válido
 
 local function get_aim_target()
     local vp      = cam.ViewportSize
@@ -678,7 +683,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v7.8")
+    info_row(p, "Versão GUI", "v7.9")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     info_row(p, "Abrir/Fechar", "RSHIFT")
@@ -720,8 +725,12 @@ do
     sec(p, "AIMBOT")
     make_toggle(p, "Ativar Aimbot", false, function(v) cfg.aim_enabled=v update_fov_circle() end)
     make_toggle(p, "Team Check",    false, function(v) cfg.aim_teamcheck=v end)
+    make_toggle(p, "Prediction",    true,  function(v) cfg.aim_predict=v end)
     make_slider(p, "FOV (px)",    20, 500, 120, "%d",   function(v) cfg.aim_fov=v update_fov_circle() end)
-    make_slider(p, "Suavidade %",  1, 100,  18, "%d%%", function(v) cfg.aim_smooth=v/100 end)
+    -- suavidade: 100 = instantâneo, 1 = muito suave. default 85
+    make_slider(p, "Suavidade %", 1, 100,  85, "%d%%",  function(v) cfg.aim_smooth=v/100 end)
+    -- curva de aceleração: 10=snap puro, 90=quase linear. default 60
+    make_slider(p, "Aceleração",  10, 90,  60, "%d",    function(v) cfg.aim_accel=v/100 end)
     sec(p, "ALVO")
     for _, part in ipairs({"Head","HumanoidRootPart","Torso"}) do
         make_btn(p, "Alvo: "..part, Color3.fromRGB(25,25,25), function() cfg.aim_part=part end)
@@ -931,7 +940,6 @@ do
         tw(dbtn,{BackgroundColor3=cfg.ui_accent, BackgroundTransparency=0.15},0.15)
     end)
     dbtn.MouseButton1Click:Connect(function()
-        -- animação "BYE BYE <nome>" antes de destruir
         local bye_gui = Instance.new("ScreenGui")
         bye_gui.Name = GUI_NAME.."_bye"
         bye_gui.ResetOnSpawn = false
@@ -940,7 +948,6 @@ do
         bye_gui.DisplayOrder = 9999
         bye_gui.Parent = lp:WaitForChild("PlayerGui")
 
-        -- fundo escuro
         local bg = Instance.new("Frame")
         bg.Size = UDim2.new(1,0,1,0)
         bg.BackgroundColor3 = Color3.new(0,0,0)
@@ -948,7 +955,6 @@ do
         bg.BorderSizePixel = 0
         bg.Parent = bye_gui
 
-        -- texto principal
         local lbl = Instance.new("TextLabel")
         lbl.Size = UDim2.new(1,0,0,80)
         lbl.Position = UDim2.new(0,0,0.5,-80)
@@ -961,7 +967,6 @@ do
         lbl.TextXAlignment = Enum.TextXAlignment.Center
         lbl.Parent = bg
 
-        -- nome do jogador
         local lbl2 = Instance.new("TextLabel")
         lbl2.Size = UDim2.new(1,0,0,40)
         lbl2.Position = UDim2.new(0,0,0.5,10)
@@ -977,19 +982,16 @@ do
         local ts = game:GetService("TweenService")
         local ease = TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
-        -- fade in fundo + texto
         ts:Create(bg,  TweenInfo.new(0.3), {BackgroundTransparency=0.4}):Play()
         ts:Create(lbl, ease, {TextTransparency=0}):Play()
         task.delay(0.15, function()
             ts:Create(lbl2, ease, {TextTransparency=0.2}):Play()
         end)
 
-        -- leve bounce no "BYE BYE": começa grande, encolhe pro tamanho certo
         lbl.TextSize = 90
         ts:Create(lbl, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
             {TextSize=72}):Play()
 
-        -- depois de 1.1s fade out e destruct
         task.delay(1.1, function()
             ts:Create(bg,  TweenInfo.new(0.35), {BackgroundTransparency=1}):Play()
             ts:Create(lbl, TweenInfo.new(0.35), {TextTransparency=1}):Play()
@@ -1234,15 +1236,56 @@ conn("cursor_step", {Disconnect = function() RunService:UnbindFromRenderStep(STE
 -- ── MAIN LOOP ─────────────────────────────────────────────────
 local LOOP_NAME = "tc_loop_"..CONN_TAG
 RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, function()
-    if cfg.aim_enabled and not gui_open and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+    -- ── AIMBOT ──────────────────────────────────────────────
+    if cfg.aim_enabled and not gui_open
+        and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+
         local _, sp = get_aim_target()
         if sp then
             local vp     = cam.ViewportSize
             local center = Vector2.new(vp.X/2, vp.Y/2)
-            local delta  = (sp - center) * cfg.aim_smooth
-            if mousemoverel then mousemoverel(delta.X, delta.Y) end
+            local now    = tick()
+            local dt     = math.clamp(now - aim_last_t, 0.001, 0.05)
+            aim_last_t   = now
+
+            -- prediction: estima posição do alvo meio frame à frente
+            local predicted = sp
+            if cfg.aim_predict and aim_last_sp then
+                local vel   = (sp - aim_last_sp) / dt   -- px/s na tela
+                predicted   = sp + vel * dt * 0.5
+            end
+            aim_last_sp = sp
+
+            local delta = predicted - center
+            local dist  = delta.Magnitude
+
+            if dist > 0.5 then
+                -- curva de aceleração: longe do centro = pulo maior; perto = suave
+                -- expoente cfg.aim_accel: 0.3=snap puro, 0.9=quase linear
+                local t_norm = math.clamp(dist / cfg.aim_fov, 0, 1)
+                local accel  = t_norm ^ cfg.aim_accel
+
+                local step = delta.Unit * (dist * cfg.aim_smooth * accel)
+
+                -- clamp anti-overshooting: nunca passa do alvo
+                if step.Magnitude > dist then
+                    step = delta   -- teletransporta direto se já está na última px
+                end
+
+                if mousemoverel then
+                    mousemoverel(step.X, step.Y)
+                end
+            end
+        else
+            aim_last_sp = nil
+            aim_last_t  = tick()
         end
+    else
+        -- reseta prediction quando solta o botão
+        aim_last_sp = nil
+        aim_last_t  = tick()
     end
+
     update_esp()
     update_fov_circle()
 end)
