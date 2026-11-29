@@ -188,8 +188,8 @@ local divider = make("Frame", {
 
 local pages = {
     {name = "Início", icon = "⌂", description = "Visão geral da interface."},
-    {name = "Aimbot", icon = "◎", description = "Área visual demonstrativa de configurações de mira."},
-    {name = "ESP", icon = "◉", description = "Área visual demonstrativa de opções de destaque."},
+    {name = "Visual", icon = "◉", description = "Espaço reservado para opções visuais."},
+    {name = "Jogador", icon = "◎", description = "Espaço reservado para opções do jogador."},
     {name = "Configurações", icon = "⚙", description = "Personalização da interface."},
 }
 
@@ -245,7 +245,7 @@ make("TextLabel", {
     Position = UDim2.fromOffset(14, 13),
     Size = UDim2.new(1, -28, 0, 18),
     BackgroundTransparency = 1,
-    Text = "PAINEL " .. string.upper(LocalPlayer.DisplayName),
+    Text = "BEM-VINDO",
     TextColor3 = C.white,
     Font = Enum.Font.GothamBold,
     TextSize = 11,
@@ -256,68 +256,13 @@ make("TextLabel", {
     Position = UDim2.fromOffset(14, 35),
     Size = UDim2.new(1, -28, 0, 30),
     BackgroundTransparency = 1,
-    Text = "Controles demonstrativos — não executam ações no jogo.",
+    Text = "Interface monocromática pronta para personalização.",
     TextColor3 = C.soft,
     Font = Enum.Font.Gotham,
     TextSize = 10,
     TextWrapped = true,
     TextXAlignment = Enum.TextXAlignment.Left
 }, info)
-
-local function addDemoToggle(label, y)
-    local row = make("Frame", {
-        Position = UDim2.fromOffset(18, y),
-        Size = UDim2.new(1, -36, 0, 42),
-        BackgroundColor3 = C.panel2,
-        BorderSizePixel = 0
-    }, content)
-    corner(row, 8)
-    stroke(row, C.line, 0.5)
-
-    make("TextLabel", {
-        Position = UDim2.fromOffset(13, 0),
-        Size = UDim2.new(1, -75, 1, 0),
-        BackgroundTransparency = 1,
-        Text = label,
-        TextColor3 = C.white,
-        Font = Enum.Font.GothamMedium,
-        TextSize = 11,
-        TextXAlignment = Enum.TextXAlignment.Left
-    }, row)
-
-    local toggle = make("TextButton", {
-        Position = UDim2.new(1, -55, 0.5, -10),
-        Size = UDim2.fromOffset(42, 20),
-        BackgroundColor3 = C.line,
-        Text = "",
-        AutoButtonColor = false,
-        BorderSizePixel = 0
-    }, row)
-    corner(toggle, 10)
-
-    local knob = make("Frame", {
-        Position = UDim2.fromOffset(3, 3),
-        Size = UDim2.fromOffset(14, 14),
-        BackgroundColor3 = C.soft,
-        BorderSizePixel = 0
-    }, toggle)
-    corner(knob, 7)
-
-    local enabled = false
-    toggle.MouseButton1Click:Connect(function()
-        enabled = not enabled
-        TweenService:Create(toggle, TweenInfo.new(0.16), {
-            BackgroundColor3 = enabled and Color3.fromRGB(95, 95, 100) or C.line
-        }):Play()
-        TweenService:Create(knob, TweenInfo.new(0.16), {
-            Position = enabled and UDim2.fromOffset(25, 3) or UDim2.fromOffset(3, 3),
-            BackgroundColor3 = enabled and C.white or C.soft
-        }):Play()
-    end)
-end
-
-addDemoToggle("Ativar aimbot (visual)", 181)
-addDemoToggle("Ativar ESP (visual)", 231)
 
 make("TextLabel", {
     Position = UDim2.new(0, 18, 1, -27),
@@ -356,4 +301,3 @@ UserInputService.InputChanged:Connect(function(input)
         )
     end
 end)
-
