@@ -1,5 +1,5 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v6.9
--- v6.9: RSHIFT abre/fecha o painel (animado) + cursor próprio com mouse livre enquanto aberto
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v7.0
+-- v7.0: RSHIFT abre/fecha o painel (animado) + cursor próprio com mouse livre enquanto aberto
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -7,6 +7,7 @@ if getgenv().TC_LOADED then
     if getgenv().TC_DESTRUCT then getgenv().TC_DESTRUCT() end
 end
 getgenv().TC_LOADED = true
+pcall(function() if cleardrawcache then cleardrawcache() end end)
 
 -- ── EVASION ──────────────────────────────────────────────────
 -- 1. ScreenGui com nome genérico que imita UI nativa do jogo
@@ -47,6 +48,23 @@ local cam              = workspace.CurrentCamera
 local connections      = {}
 local function conn(tag, c) connections[tag..CONN_TAG] = c end
 
+-- ── CLEANUP (registrado cedo: funciona mesmo se o script falhar no meio) ──
+local drawings, guis, cleanups = {}, {}, {}
+local function destruct()
+    for _, f in ipairs(cleanups) do pcall(f) end
+    for _, c in pairs(connections) do
+        if c then pcall(function() c:Disconnect() end) end
+    end
+    table.clear(connections)
+    for _, d in ipairs(drawings) do pcall(function() d:Remove() end) end
+    table.clear(drawings)
+    for _, g in ipairs(guis) do pcall(function() g:Destroy() end) end
+    table.clear(guis)
+    getgenv().TC_LOADED   = nil
+    getgenv().TC_DESTRUCT = nil
+end
+getgenv().TC_DESTRUCT = destruct
+
 -- ── CFG ──────────────────────────────────────────────────────
 local cfg = {
     ui_theme      = Color3.fromRGB(10,10,10),
@@ -84,6 +102,7 @@ local function get_hum(char)  return char and char:FindFirstChildOfClass("Humano
 
 local function new_draw(t, props)
     local d = Drawing.new(t)
+    drawings[#drawings+1] = d
     for k,v in pairs(props) do d[k] = v end
     return d
 end
@@ -113,6 +132,10 @@ local function esp_free(pl)
     esp_pool[pl] = nil
 end
 
+conn("esp_leave", Players.PlayerRemoving:Connect(function(pl)
+    esp_free(pl); desc_cache[pl] = nil
+end))
+
 local function update_esp()
     if not cfg.esp_enabled then
         for _, e in pairs(esp_pool) do esp_hide(e) end
@@ -141,30 +164,24 @@ local function update_esp()
             if esp_pool[pl] then esp_hide(esp_pool[pl]) end
             continue
         end
-        local dc = desc_cache[pl]
-        if not dc or (now - dc.ts) > CACHE_TTL then
-            local parts = {}
-            for _, v in ipairs(char:GetDescendants()) do
-                if v:IsA("BasePart") then parts[#parts+1] = v end
-            end
-            dc = {parts=parts, ts=now}
-            desc_cache[pl] = dc
+        local ok_bb, bb_cf, bb_size = pcall(function() return char:GetBoundingBox() end)
+        local top_w, bot_w
+        if ok_bb and bb_cf then
+            local half = Vector3.new(0, bb_size.Y/2, 0)
+            top_w = bb_cf.Position + half
+            bot_w = bb_cf.Position - half
+        else
+            top_w = root.Position + Vector3.new(0, 3, 0)
+            bot_w = root.Position - Vector3.new(0, 3.5, 0)
         end
-        local mn_x,mn_y,mx_x,mx_y = math.huge,math.huge,-math.huge,-math.huge
-        for _, part in ipairs(dc.parts) do
-            local sp = w2s(part.Position)
-            if sp then
-                if sp.X < mn_x then mn_x=sp.X end
-                if sp.Y < mn_y then mn_y=sp.Y end
-                if sp.X > mx_x then mx_x=sp.X end
-                if sp.Y > mx_y then mx_y=sp.Y end
-            end
-        end
+        local tsp = w2s(top_w); local bsp = w2s(bot_w)
         local e = esp_pool[pl] or esp_alloc(pl)
-        if mn_x == math.huge then esp_hide(e); continue end
+        if not tsp or not bsp then esp_hide(e); continue end
 
-        local bx = mn_x-4; local by = mn_y-4
-        local bw = (mx_x-mn_x)+8; local bh = (mx_y-mn_y)+8
+        local bh = math.abs(bsp.Y - tsp.Y)
+        local bw = bh * 0.55
+        local bx = (tsp.X + bsp.X)/2 - bw/2
+        local by = math.min(tsp.Y, bsp.Y)
 
         if cfg.esp_boxes then
             e.box.Position=Vector2.new(bx,by); e.box.Size=Vector2.new(bw,bh)
@@ -196,6 +213,7 @@ local fov_circle = Drawing.new("Circle")
 fov_circle.Visible=false; fov_circle.Filled=false
 fov_circle.Thickness=1; fov_circle.Color=Color3.fromRGB(220,220,220)
 fov_circle.NumSides=64
+drawings[#drawings+1] = fov_circle
 
 local function update_fov_circle()
     local vp = cam.ViewportSize
@@ -230,6 +248,7 @@ end
 -- ── GUI HELPERS ───────────────────────────────────────────────
 local function mi(class, props, parent)
     local i = Instance.new(class)
+    if class == "ScreenGui" then guis[#guis+1] = i end
     for k,v in pairs(props) do pcall(function() i[k]=v end) end
     if parent then i.Parent = parent end
     return i
@@ -532,7 +551,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v6.9")
+    info_row(p, "Versão GUI", "v7.0")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     info_row(p, "Abrir/Fechar", "RSHIFT")
@@ -831,6 +850,8 @@ local function cursor_hold()
     draw_cursor(true)
 end
 
+cleanups[#cleanups+1] = function() cursor_release() end
+
 local function set_gui(state)
     if gui_busy or state == gui_open then return end
     gui_busy = true
@@ -883,7 +904,8 @@ end)
 conn("cursor_step", {Disconnect = function() RunService:UnbindFromRenderStep(STEP_NAME) end})
 
 -- ── MAIN LOOP ─────────────────────────────────────────────────
-conn("main_loop", RunService.RenderStepped:Connect(function()
+local LOOP_NAME = "tc_loop_"..CONN_TAG
+RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, function()
     if cfg.aim_enabled and not gui_open and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
         local _, sp = get_aim_target()
         if sp then
@@ -895,25 +917,9 @@ conn("main_loop", RunService.RenderStepped:Connect(function()
     end
     update_esp()
     update_fov_circle()
-end))
+end)
+conn("main_loop", {Disconnect = function() RunService:UnbindFromRenderStep(LOOP_NAME) end})
 
--- ── DESTRUCT ──────────────────────────────────────────────────
-local function destruct()
-    pcall(cursor_release)
-    for _, c in pairs(connections) do
-        if c then pcall(function() c:Disconnect() end) end
-    end
-    table.clear(connections)
-    for pl in pairs(esp_pool) do esp_free(pl) end
-    table.clear(esp_pool)
-    table.clear(desc_cache)
-    pcall(function() fov_circle:Remove() end)
-    pcall(function() cur_gui:Destroy() end)
-    pcall(function() sg:Destroy() end)
-    getgenv().TC_LOADED   = nil
-    getgenv().TC_DESTRUCT = nil
-end
-getgenv().TC_DESTRUCT = destruct
 
 -- ── ABERTURA ANIMADA ──────────────────────────────────────────
 main.Size     = UDim2.new(0,0,0,0)
