@@ -1,4 +1,4 @@
-- TONY COUNTRY | Minimal Monochrome UI
+-- TONY COUNTRY | Minimal Monochrome UI
 -- Interface visual independente. Sem aimbot, ESP ou funções de exploit.
 
 local Players = game:GetService("Players")
@@ -301,4 +301,3 @@ UserInputService.InputChanged:Connect(function(input)
         )
     end
 end)
-
