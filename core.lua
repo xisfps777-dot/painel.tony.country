@@ -1,4 +1,5 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v6.3
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v6.4
+-- v6.4: LSHIFT abre/fecha o painel (animado)
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -519,9 +520,10 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v6.3")
+    info_row(p, "Versão GUI", "v6.4")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
+    info_row(p, "Abrir/Fechar", "LSHIFT")
     sec(p, "QUICK TOGGLES")
     make_toggle(p, "ESP",        false, function(v) cfg.esp_enabled=v end)
     make_toggle(p, "Aimbot",     false, function(v) cfg.aim_enabled=v update_fov_circle() end)
@@ -721,6 +723,43 @@ for i, name in ipairs(TABS) do
 end
 
 switch_tab("Início")
+
+-- ── TOGGLE DA GUI (LSHIFT) ────────────────────────────────────
+local OPEN_SIZE = UDim2.new(0, 560, 0, 420)
+local gui_open  = true
+local gui_busy  = false
+local saved_pos = main.Position
+
+local function set_gui(state)
+    if gui_busy or state == gui_open then return end
+    gui_busy = true
+    gui_open = state
+
+    if state then
+        main.Visible = true
+        local t_ = tw(main, {Size = OPEN_SIZE, Position = saved_pos},
+            0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+        t_.Completed:Connect(function() gui_busy = false end)
+    else
+        saved_pos = main.Position  -- guarda onde você arrastou o painel
+        local center = UDim2.new(
+            saved_pos.X.Scale, saved_pos.X.Offset + OPEN_SIZE.X.Offset / 2,
+            saved_pos.Y.Scale, saved_pos.Y.Offset + OPEN_SIZE.Y.Offset / 2
+        )
+        local t_ = tw(main, {Size = UDim2.new(0, 0, 0, 0), Position = center},
+            0.25, Enum.EasingStyle.Back, Enum.EasingDirection.In)
+        t_.Completed:Connect(function()
+            main.Visible = false
+            gui_busy = false
+        end)
+    end
+end
+
+conn("toggle_key", UserInputService.InputBegan:Connect(function(inp)
+    if inp.KeyCode ~= Enum.KeyCode.LeftShift then return end
+    if UserInputService:GetFocusedTextBox() then return end  -- não dispara digitando no chat
+    set_gui(not gui_open)
+end))
 
 -- ── MAIN LOOP ─────────────────────────────────────────────────
 conn("main_loop", RunService.RenderStepped:Connect(function()
