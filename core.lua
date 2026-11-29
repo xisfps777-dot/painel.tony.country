@@ -1,5 +1,5 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v7.9
--- v7.9: aimbot melhorado — curva de aceleração + prediction de velocidade
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v8.0
+-- v8.0: welcome screen ao iniciar + seletor de botão do aimbot na aba Aimbot
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -76,6 +76,7 @@ local cfg = {
     aim_accel     = 0.6,    -- v7.9: expoente da curva (0.3=snap puro, 0.9=linear)
     aim_part      = "Head",
     aim_teamcheck = false,
+    aim_key       = Enum.UserInputType.MouseButton2,  -- v8.0: botão configurável
     cam_fov       = 70,
 }
 
@@ -683,7 +684,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v7.9")
+    info_row(p, "Versão GUI", "v8.0")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     info_row(p, "Abrir/Fechar", "RSHIFT")
@@ -735,6 +736,88 @@ do
     for _, part in ipairs({"Head","HumanoidRootPart","Torso"}) do
         make_btn(p, "Alvo: "..part, Color3.fromRGB(25,25,25), function() cfg.aim_part=part end)
     end
+
+    sec(p, "BOTÃO DE ATIVAR")
+    -- label que mostra o botão atual
+    local key_lbl_row = mi("Frame", {
+        Size=UDim2.new(1,0,0,30),
+        BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
+    }, p)
+    mi("UICorner", {CornerRadius=UDim.new(0,6)}, key_lbl_row)
+    mi("TextLabel", {
+        Size=UDim2.new(0.5,0,1,0), Position=UDim2.new(0,10,0,0),
+        BackgroundTransparency=1, Text="Botão atual", TextColor3=cfg.ui_sub,
+        TextSize=11, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
+    }, key_lbl_row)
+    local key_cur_lbl = mi("TextLabel", {
+        Size=UDim2.new(0.5,-10,1,0), Position=UDim2.new(0.5,0,0,0),
+        BackgroundTransparency=1, Text="MB2 (direito)", TextColor3=cfg.ui_text,
+        TextSize=11, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right,
+    }, key_lbl_row)
+
+    local KEY_OPTIONS = {
+        { label="MB2 (direito)",   val=Enum.UserInputType.MouseButton2 },
+        { label="MB1 (esquerdo)",  val=Enum.UserInputType.MouseButton1 },
+        { label="MB3 (meio)",      val=Enum.UserInputType.MouseButton3 },
+        { label="E",               val=Enum.KeyCode.E,     is_key=true },
+        { label="Q",               val=Enum.KeyCode.Q,     is_key=true },
+        { label="Z",               val=Enum.KeyCode.Z,     is_key=true },
+        { label="X",               val=Enum.KeyCode.X,     is_key=true },
+        { label="CapsLock",        val=Enum.KeyCode.CapsLock, is_key=true },
+        { label="Alt esquerdo",    val=Enum.KeyCode.LeftAlt,  is_key=true },
+    }
+    local key_btns = {}
+    local function select_key(opt)
+        cfg.aim_key    = opt.val
+        cfg.aim_is_key = opt.is_key or false
+        key_cur_lbl.Text = opt.label
+        for _, kb in ipairs(key_btns) do
+            local active = kb.opt == opt
+            tw(kb.btn, {
+                BackgroundColor3 = active and cfg.ui_accent or Color3.fromRGB(25,25,25),
+                BackgroundTransparency = active and 0.1 or 0,
+            }, 0.12)
+        end
+    end
+    theme_fns[#theme_fns+1] = function()
+        for _, kb in ipairs(key_btns) do
+            if kb.opt.val == cfg.aim_key then
+                kb.btn.BackgroundColor3 = cfg.ui_accent
+            end
+        end
+    end
+
+    local grid = mi("Frame", {
+        Size=UDim2.new(1,0,0,0), BackgroundTransparency=1,
+        AutomaticSize=Enum.AutomaticSize.Y,
+    }, p)
+    mi("UIGridLayout", {
+        CellSize=UDim2.new(0.5,-4,0,30),
+        CellPaddingV=UDim2.new(0,4), CellPaddingH=UDim2.new(0,4),
+        SortOrder=Enum.SortOrder.LayoutOrder,
+        HorizontalAlignment=Enum.HorizontalAlignment.Left,
+    }, grid)
+
+    for i, opt in ipairs(KEY_OPTIONS) do
+        local btn = mi("TextButton", {
+            LayoutOrder=i,
+            BackgroundColor3=Color3.fromRGB(25,25,25), BorderSizePixel=0,
+            Text=opt.label, TextColor3=cfg.ui_text,
+            TextSize=11, Font=Enum.Font.Gotham, AutoButtonColor=false,
+        }, grid)
+        mi("UICorner", {CornerRadius=UDim.new(0,6)}, btn)
+        local entry = {btn=btn, opt=opt}
+        key_btns[#key_btns+1] = entry
+        btn.MouseButton1Click:Connect(function() select_key(opt) end)
+        btn.MouseEnter:Connect(function()
+            if cfg.aim_key ~= opt.val then tw(btn,{BackgroundTransparency=0.4},0.1) end
+        end)
+        btn.MouseLeave:Connect(function()
+            if cfg.aim_key ~= opt.val then tw(btn,{BackgroundTransparency=0},0.1) end
+        end)
+    end
+    -- destaca o default (MB2)
+    select_key(KEY_OPTIONS[1])
 end
 
 -- ── PAGE: FERRAMENTAS ─────────────────────────────────────────
@@ -1237,8 +1320,17 @@ conn("cursor_step", {Disconnect = function() RunService:UnbindFromRenderStep(STE
 local LOOP_NAME = "tc_loop_"..CONN_TAG
 RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, function()
     -- ── AIMBOT ──────────────────────────────────────────────
-    if cfg.aim_enabled and not gui_open
-        and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+    -- verifica botão configurável: mouse button ou tecla
+    local aim_held = false
+    if cfg.aim_enabled and not gui_open then
+        if cfg.aim_is_key then
+            aim_held = UserInputService:IsKeyDown(cfg.aim_key)
+        else
+            aim_held = UserInputService:IsMouseButtonPressed(cfg.aim_key)
+        end
+    end
+
+    if aim_held then
 
         local _, sp = get_aim_target()
         if sp then
@@ -1281,7 +1373,7 @@ RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, funct
             aim_last_t  = tick()
         end
     else
-        -- reseta prediction quando solta o botão
+        -- reseta prediction quando solta o botão ou aim desligado
         aim_last_sp = nil
         aim_last_t  = tick()
     end
@@ -1291,9 +1383,99 @@ RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, funct
 end)
 conn("main_loop", {Disconnect = function() RunService:UnbindFromRenderStep(LOOP_NAME) end})
 
+-- ── WELCOME SCREEN ───────────────────────────────────────────
+do
+    local wg = Instance.new("ScreenGui")
+    wg.Name            = GUI_NAME.."_wc"
+    wg.ResetOnSpawn    = false
+    wg.IgnoreGuiInset  = true
+    wg.ZIndexBehavior  = Enum.ZIndexBehavior.Sibling
+    wg.DisplayOrder    = 9999
+    wg.Parent          = lp:WaitForChild("PlayerGui")
+    guis[#guis+1]      = wg
+
+    local bg = Instance.new("Frame")
+    bg.Size                 = UDim2.new(1,0,1,0)
+    bg.BackgroundColor3     = Color3.new(0,0,0)
+    bg.BackgroundTransparency = 1
+    bg.BorderSizePixel      = 0
+    bg.Parent               = wg
+
+    -- "WELCOME"
+    local wl = Instance.new("TextLabel")
+    wl.Size               = UDim2.new(1,0,0,70)
+    wl.Position           = UDim2.new(0,0,0.5,-85)
+    wl.BackgroundTransparency = 1
+    wl.Text               = "WELCOME"
+    wl.TextColor3         = cfg.ui_accent
+    wl.TextTransparency   = 1
+    wl.TextSize           = 64
+    wl.Font               = Enum.Font.GothamBold
+    wl.TextXAlignment     = Enum.TextXAlignment.Center
+    wl.Parent             = bg
+
+    -- nome do jogador
+    local nl = Instance.new("TextLabel")
+    nl.Size               = UDim2.new(1,0,0,40)
+    nl.Position           = UDim2.new(0,0,0.5,0)
+    nl.BackgroundTransparency = 1
+    nl.Text               = lp.DisplayName
+    nl.TextColor3         = Color3.new(1,1,1)
+    nl.TextTransparency   = 1
+    nl.TextSize           = 32
+    nl.Font               = Enum.Font.Gotham
+    nl.TextXAlignment     = Enum.TextXAlignment.Center
+    nl.Parent             = bg
+
+    -- linha decorativa sob o nome
+    local line = Instance.new("Frame")
+    line.Size                 = UDim2.new(0,0,0,2)
+    line.Position             = UDim2.new(0.5,0,0.5,46)
+    line.AnchorPoint          = Vector2.new(0.5,0)
+    line.BackgroundColor3     = cfg.ui_accent
+    line.BorderSizePixel      = 0
+    line.BackgroundTransparency = 0
+    line.Parent               = bg
+
+    local ts   = TweenService
+    local ease = TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+    -- fade in fundo
+    ts:Create(bg, TweenInfo.new(0.3), {BackgroundTransparency=0.45}):Play()
+
+    -- bounce no título
+    wl.TextSize = 80
+    ts:Create(wl, ease, {TextTransparency=0, TextSize=64}):Play()
+
+    -- nome aparece um pouco depois
+    task.delay(0.18, function()
+        ts:Create(nl, ease, {TextTransparency=0.1}):Play()
+    end)
+
+    -- linha expande
+    task.delay(0.3, function()
+        ts:Create(line, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+            {Size=UDim2.new(0,220,0,2)}):Play()
+    end)
+
+    -- hold 1.2s, então fade out e abre o painel
+    task.delay(1.5, function()
+        ts:Create(bg,   TweenInfo.new(0.35), {BackgroundTransparency=1}):Play()
+        ts:Create(wl,   TweenInfo.new(0.35), {TextTransparency=1}):Play()
+        ts:Create(nl,   TweenInfo.new(0.35), {TextTransparency=1}):Play()
+        ts:Create(line, TweenInfo.new(0.25), {BackgroundTransparency=1}):Play()
+        task.delay(0.38, function()
+            pcall(function() wg:Destroy() end)
+        end)
+    end)
+end
+
 -- ── ABERTURA ANIMADA ──────────────────────────────────────────
 main.Size     = UDim2.new(0,0,0,0)
 main.Position = UDim2.new(0.5,0,0.5,0)
-tw(main,
-    {Size=UDim2.new(0,560,0,420), Position=UDim2.new(0.5,-280,0.5,-210)},
-    0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+-- abre logo depois do welcome
+task.delay(1.5, function()
+    tw(main,
+        {Size=UDim2.new(0,560,0,420), Position=UDim2.new(0.5,-280,0.5,-210)},
+        0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+end)
