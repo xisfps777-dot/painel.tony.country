@@ -331,62 +331,59 @@ TweenService:Create(main, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.Easin
     Position = UDim2.new(0.5, -285, 0.5, -182)
 }):Play()
 
--- Drag window freely by holding the top header area.
+-- Drag handle overlay: click and hold anywhere on the title bar.
+local dragHandle = make("TextButton", {
+    Name = "DragHandle",
+    Position = UDim2.fromScale(0, 0),
+    Size = UDim2.new(1, 0, 0, 66),
+    BackgroundTransparency = 1,
+    Text = "",
+    AutoButtonColor = false,
+    TextTransparency = 1,
+    ZIndex = 50
+}, main)
+
 local dragging = false
 local dragStart = nil
-local startPos = nil
-local activeTouch = nil
+local startPosition = nil
+local activeInput = nil
 
-local function pointInsideHeader(point)
-    local pos = header.AbsolutePosition
-    local size = header.AbsoluteSize
-    return point.X >= pos.X and point.X <= pos.X + size.X
-        and point.Y >= pos.Y and point.Y <= pos.Y + size.Y
-end
-
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
-    if gameProcessed then return end
-
-    if input.UserInputType == Enum.UserInputType.MouseButton1 then
-        local mousePoint = UserInputService:GetMouseLocation()
-        if pointInsideHeader(mousePoint) then
-            dragging = true
-            dragStart = mousePoint
-            startPos = main.Position
-        end
-    elseif input.UserInputType == Enum.UserInputType.Touch then
-        if pointInsideHeader(input.Position) then
-            dragging = true
-            activeTouch = input
-            dragStart = input.Position
-            startPos = main.Position
-        end
+dragHandle.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        activeInput = input
+        dragStart = input.Position
+        startPosition = main.Position
     end
 end)
 
 UserInputService.InputChanged:Connect(function(input)
     if not dragging then return end
 
-    local pointerPosition
+    local currentPosition
     if input.UserInputType == Enum.UserInputType.MouseMovement then
-        pointerPosition = UserInputService:GetMouseLocation()
-    elseif input.UserInputType == Enum.UserInputType.Touch and input == activeTouch then
-        pointerPosition = input.Position
+        currentPosition = input.Position
+    elseif input.UserInputType == Enum.UserInputType.Touch
+        and input == activeInput then
+        currentPosition = input.Position
     end
 
-    if pointerPosition then
-        local delta = pointerPosition - dragStart
+    if currentPosition then
+        local delta = currentPosition - dragStart
         main.Position = UDim2.new(
-            startPos.X.Scale, startPos.X.Offset + delta.X,
-            startPos.Y.Scale, startPos.Y.Offset + delta.Y
+            startPosition.X.Scale,
+            startPosition.X.Offset + delta.X,
+            startPosition.Y.Scale,
+            startPosition.Y.Offset + delta.Y
         )
     end
 end)
 
 UserInputService.InputEnded:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1
-        or (input.UserInputType == Enum.UserInputType.Touch and input == activeTouch) then
+        or (input.UserInputType == Enum.UserInputType.Touch and input == activeInput) then
         dragging = false
-        activeTouch = nil
+        activeInput = nil
     end
 end)
