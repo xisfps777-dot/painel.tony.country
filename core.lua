@@ -12,9 +12,9 @@ local old = Parent:FindFirstChild("TonyCountryMinimal")
 if old then old:Destroy() end
 
 local C = {
-    bg = Color3.fromRGB(13, 13, 14),
-    panel = Color3.fromRGB(20, 20, 22),
-    panel2 = Color3.fromRGB(27, 27, 29),
+    bg = Color3.fromRGB(0, 0, 0),
+    panel = Color3.fromRGB(8, 8, 9),
+    panel2 = Color3.fromRGB(15, 15, 16),
     line = Color3.fromRGB(48, 48, 51),
     white = Color3.fromRGB(245, 245, 245),
     soft = Color3.fromRGB(175, 175, 180),
