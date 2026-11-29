@@ -138,7 +138,8 @@ local content = make("Frame", {
     Position = UDim2.fromOffset(172, 80),
     Size = UDim2.fromOffset(384, 270),
     BackgroundColor3 = C.panel,
-    BorderSizePixel = 0
+    BorderSizePixel = 0,
+    ClipsDescendants = false
 }, main)
 corner(content, 9)
 stroke(content, C.line, 0.35)
@@ -251,21 +252,28 @@ make("TextLabel", {
 }, info)
 
 local destruct = make("TextButton", {
-    Position = UDim2.fromOffset(18, 184),
-    Size = UDim2.new(1, -36, 0, 55),
+    Position = UDim2.new(0, 18, 1, -82),
+    Size = UDim2.new(1, -36, 0, 54),
+    ZIndex = 20,
     BackgroundColor3 = Color3.fromRGB(145, 20, 25),
     Text = "DESTRUCT",
     TextColor3 = Color3.fromRGB(255, 255, 255),
     Font = Enum.Font.GothamBlack,
     TextSize = 16,
     AutoButtonColor = false,
-    BorderSizePixel = 0
+    BorderSizePixel = 0,
+    ZIndex = 20
 }, content)
 corner(destruct, 9)
 local destructStroke = stroke(destruct, Color3.fromRGB(255, 75, 80), 0.15)
 destructStroke.Thickness = 1.4
 
--- Visual pulse only: the button has no destructive action attached.
+-- The button only closes this interface.
+destruct.MouseButton1Click:Connect(function()
+    gui:Destroy()
+end)
+
+-- Visual pulse animation.
 task.spawn(function()
     while destruct.Parent do
         local down = TweenService:Create(destruct, TweenInfo.new(
