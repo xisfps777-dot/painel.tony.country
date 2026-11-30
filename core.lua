@@ -1,6 +1,5 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v8.1
--- v8.1: ESP/box/healthbar universal — cobertura máxima com fallback em cascata
--- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v8.2
+-- v8.2: chams (SelectionBox + Highlight) com color picker independente
 
 -- ── GUARD ────────────────────────────────────────────────────
 if getgenv().TC_LOADED then
@@ -13,18 +12,11 @@ pcall(function() if cleardrawcache then cleardrawcache() end end)
 local function rand_str(n)
     local t = {}
     local chars = "abcdefghijklmnopqrstuvwxyz"
-    for i=1,n do
-        local idx = math.random(1, #chars)
-        t[i] = chars:sub(idx,idx)
-    end
+    for i=1,n do t[i] = chars:sub(math.random(1,#chars),math.random(1,#chars)) end
     return table.concat(t)
 end
-local GUI_NAME  = "RobloxGui_"..rand_str(6)
-local CONN_TAG  = rand_str(4)
-
-local _rawget = rawget
-local _pairs  = pairs
-
+local GUI_NAME = "RobloxGui_"..rand_str(6)
+local CONN_TAG = rand_str(4)
 task.defer(function() end)
 
 -- ── SERVICES ─────────────────────────────────────────────────
@@ -33,6 +25,7 @@ local RunService       = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local TweenService     = game:GetService("TweenService")
 local Stats            = game:GetService("Stats")
+local CAS              = game:GetService("ContextActionService")
 local lp               = Players.LocalPlayer
 local cam              = workspace.CurrentCamera
 local connections      = {}
@@ -57,1032 +50,901 @@ getgenv().TC_DESTRUCT = destruct
 
 -- ── CFG ──────────────────────────────────────────────────────
 local cfg = {
-    ui_theme      = Color3.fromRGB(10,10,10),
-    ui_accent     = Color3.fromRGB(180,20,20),
-    ui_text       = Color3.fromRGB(230,230,230),
-    ui_sub        = Color3.fromRGB(120,120,120),
-    esp_enabled   = false,
-    esp_boxes     = false,
-    esp_names     = false,
-    esp_dist      = false,
-    esp_health    = false,
-    esp_color     = Color3.fromRGB(220,30,30),
-    esp_max_dist  = 500,
-    teamcheck     = false,
-    aim_enabled   = false,
-    aim_fov       = 120,
-    aim_smooth    = 0.85,   -- v7.9: default mais agressivo (era 0.18)
-    aim_predict   = true,   -- v7.9: compensação de velocidade do alvo
-    aim_accel     = 0.6,    -- v7.9: expoente da curva (0.3=snap puro, 0.9=linear)
-    aim_part      = "Head",
-    aim_teamcheck = false,
-    aim_key       = Enum.UserInputType.MouseButton2,  -- v8.0: botão configurável
-    cam_fov       = 70,
+    ui_theme       = Color3.fromRGB(10,10,10),
+    ui_accent      = Color3.fromRGB(180,20,20),
+    ui_text        = Color3.fromRGB(230,230,230),
+    ui_sub         = Color3.fromRGB(120,120,120),
+    esp_enabled    = false,
+    esp_boxes      = false,
+    esp_names      = false,
+    esp_dist       = false,
+    esp_health     = false,
+    esp_color      = Color3.fromRGB(220,30,30),
+    esp_max_dist   = 500,
+    teamcheck      = false,
+    aim_enabled    = false,
+    aim_fov        = 120,
+    aim_smooth     = 0.85,
+    aim_predict    = true,
+    aim_accel      = 0.6,
+    aim_part       = "Head",
+    aim_teamcheck  = false,
+    aim_key        = Enum.UserInputType.MouseButton2,
+    aim_is_key     = false,
+    cam_fov        = 70,
+    chams_sel      = false,
+    chams_hi       = false,
+    chams_color    = Color3.fromRGB(220,30,30),
+    chams_fill_t   = 0.6,
 }
 
 -- ── TEMA ─────────────────────────────────────────────────────
 local THEME_FILE = "tc_theme.txt"
 pcall(function()
     if isfile and readfile and isfile(THEME_FILE) then
-        local r, g, b = readfile(THEME_FILE):match("(%d+),(%d+),(%d+)")
+        local r,g,b = readfile(THEME_FILE):match("(%d+),(%d+),(%d+)")
         if r then
             cfg.ui_accent = Color3.fromRGB(
-                math.clamp(tonumber(r), 0, 255),
-                math.clamp(tonumber(g), 0, 255),
-                math.clamp(tonumber(b), 0, 255))
+                math.clamp(tonumber(r),0,255),
+                math.clamp(tonumber(g),0,255),
+                math.clamp(tonumber(b),0,255))
         end
     end
 end)
 
 local themed, theme_fns = {}, {}
-local function reg(inst, prop)
-    themed[#themed+1] = {inst, prop}
-    return inst
-end
+local function reg(inst, prop) themed[#themed+1]={inst,prop}; return inst end
 local function apply_accent(c)
     cfg.ui_accent = c
     for _, t in ipairs(themed) do
-        if t[1] and t[1].Parent then pcall(function() t[1][t[2]] = c end) end
+        if t[1] and t[1].Parent then pcall(function() t[1][t[2]]=c end) end
     end
     for _, f in ipairs(theme_fns) do pcall(f) end
 end
 local save_tok = 0
 local function save_theme()
-    save_tok += 1
-    local my = save_tok
+    save_tok += 1; local my = save_tok
     task.delay(0.5, function()
         if my ~= save_tok then return end
         local c = cfg.ui_accent
         pcall(function()
             if writefile then
                 writefile(THEME_FILE, string.format("%d,%d,%d",
-                    math.floor(c.R*255+0.5), math.floor(c.G*255+0.5), math.floor(c.B*255+0.5)))
+                    math.floor(c.R*255+0.5),math.floor(c.G*255+0.5),math.floor(c.B*255+0.5)))
             end
         end)
     end)
 end
 
--- ── ESP UNIVERSAL ─────────────────────────────────────────────
--- cobertura máxima com fallback em cascata para qualquer jogo roblox
-
+-- ── ESP UTIL ─────────────────────────────────────────────────
 local esp_pool = {}
+local hp_cache = {}
 
 local function w2s(pos)
-    local ok, sp = pcall(cam.WorldToViewportPoint, cam, pos)
-    if not ok or not sp or sp.Z <= 0 then return nil end
-    return Vector2.new(sp.X, sp.Y)
+    local ok,sp = pcall(cam.WorldToViewportPoint,cam,pos)
+    if not ok or not sp or sp.Z<=0 then return nil end
+    return Vector2.new(sp.X,sp.Y)
 end
 local function get_root(char) return char and char:FindFirstChild("HumanoidRootPart") end
 local function get_hum(char)  return char and char:FindFirstChildOfClass("Humanoid") end
 
-local function new_draw(t, props)
-    local d = Drawing.new(t)
-    drawings[#drawings+1] = d
-    for k,v in pairs(props) do d[k] = v end
+local function new_draw(t,props)
+    local d=Drawing.new(t); drawings[#drawings+1]=d
+    for k,v in pairs(props) do d[k]=v end
     return d
 end
 
--- ── BOUNDING BOX UNIVERSAL ────────────────────────────────────
--- tenta 3 métodos em cascata; sempre retorna top_world, bot_world, anchor_world
+-- ── BOUNDING BOX ─────────────────────────────────────────────
 local function get_char_bounds(char)
-    -- método 1: GetBoundingBox() — funciona em qualquer char com BaseParts
-    local ok, cf, sz = pcall(function() return char:GetBoundingBox() end)
-    if ok and cf and sz and sz.Magnitude > 0.1 then
-        local half = sz.Y / 2
-        return cf.Position + Vector3.new(0, half, 0),
-               cf.Position - Vector3.new(0, half, 0),
-               cf.Position
+    local ok,cf,sz = pcall(function() return char:GetBoundingBox() end)
+    if ok and cf and sz and sz.Magnitude>0.1 then
+        local h=sz.Y/2
+        return cf.Position+Vector3.new(0,h,0), cf.Position-Vector3.new(0,h,0)
     end
-
-    -- método 2: HumanoidRootPart com offset estimado por Humanoid
-    local root = get_root(char)
-    local hum  = get_hum(char)
+    local root=get_root(char); local hum=get_hum(char)
     if root then
-        local hip = hum and hum.HipHeight or 0
-        local top_off = hip + 2.5
-        local bot_off = -(hip + 0.1)
-        return root.Position + Vector3.new(0, top_off, 0),
-               root.Position + Vector3.new(0, bot_off, 0),
-               root.Position
+        local hip=hum and hum.HipHeight or 0
+        return root.Position+Vector3.new(0,hip+2.5,0), root.Position+Vector3.new(0,-(hip+0.1),0)
     end
-
-    -- método 3: varrer todas as BaseParts e calcular AABB manual
-    local min_y, max_y = math.huge, -math.huge
-    local sum, cnt = Vector3.zero, 0
-    for _, p in ipairs(char:GetDescendants()) do
-        if p:IsA("BasePart") and not p:IsA("UnionOperation") or p:IsA("BasePart") then
-            local py = p.Position.Y
-            local hs = p.Size.Y / 2
-            if py + hs > max_y then max_y = py + hs end
-            if py - hs < min_y then min_y = py - hs end
-            sum = sum + p.Position; cnt += 1
+    local mn,mx,sum,cnt=math.huge,-math.huge,Vector3.zero,0
+    for _,p in ipairs(char:GetDescendants()) do
+        if p:IsA("BasePart") then
+            local py,hs=p.Position.Y,p.Size.Y/2
+            if py+hs>mx then mx=py+hs end
+            if py-hs<mn then mn=py-hs end
+            sum=sum+p.Position; cnt+=1
         end
     end
-    if cnt > 0 then
-        local cen = sum / cnt
-        return Vector3.new(cen.X, max_y, cen.Z),
-               Vector3.new(cen.X, min_y, cen.Z),
-               cen
+    if cnt>0 then
+        local c=sum/cnt
+        return Vector3.new(c.X,mx,c.Z), Vector3.new(c.X,mn,c.Z)
     end
-
-    return nil, nil, nil
+    return nil,nil
 end
 
--- ── HEALTH UNIVERSAL ──────────────────────────────────────────
--- retorna ratio 0-1; nil = desconhecido (mostra barra cinza)
--- nomes comuns de atributo de HP em jogos customizados
-local HP_ATTR_NAMES  = {"Health","HP","Vida","hp","vida","health","hp_atual","currenthp","Hp"}
-local HP_VALUE_NAMES = {"Health","HP","Vida","hp","vida","health","CurrentHealth","MaxHealth",
-                        "Hp","HpValue","HealthValue","hp_value","hp_atual"}
-
-local hp_cache = {}   -- [pl] = { ratio, method }
-
-local function resolve_hp(pl, char, hum)
-    -- método 1: Humanoid padrão (cobre a maioria dos jogos)
-    if hum and hum.MaxHealth and hum.MaxHealth > 0 then
-        local r = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
-        -- se MaxHealth é 100 e Health é 100 pode ser que o jogo não usa Humanoid pra HP —
-        -- ainda assim retorna, é o melhor que temos
-        hp_cache[pl] = {r=r, m=1}
-        return r
+-- ── HP RESOLVER ──────────────────────────────────────────────
+local HP_ATTR = {"Health","HP","Vida","hp","vida","health","hp_atual","currenthp","Hp"}
+local HP_VAL  = {"Health","HP","Vida","hp","vida","health","CurrentHealth","Hp","HpValue"}
+local function resolve_hp(pl,char,hum)
+    if hum and hum.MaxHealth and hum.MaxHealth>0 then
+        return math.clamp(hum.Health/hum.MaxHealth,0,1)
     end
-
-    -- método 2: Attribute no char (jogos modernos usam :SetAttribute)
-    for _, name in ipairs(HP_ATTR_NAMES) do
-        local cur = pcall(function() return char:GetAttribute(name) end) and char:GetAttribute(name)
-        if type(cur) == "number" and cur >= 0 then
-            -- tenta achar MaxHP como atributo também
-            local max_v = 100
-            for _, mn in ipairs({"MaxHealth","MaxHP","MaxHp","max_hp","maxhealth","MaxVida"}) do
-                local mv = pcall(function() return char:GetAttribute(mn) end) and char:GetAttribute(mn)
-                if type(mv) == "number" and mv > 0 then max_v = mv; break end
+    for _,name in ipairs(HP_ATTR) do
+        local ok,cur=pcall(function() return char:GetAttribute(name) end)
+        if ok and type(cur)=="number" and cur>=0 then
+            local max_v=100
+            for _,mn in ipairs({"MaxHealth","MaxHP","MaxHp","max_hp"}) do
+                local ok2,mv=pcall(function() return char:GetAttribute(mn) end)
+                if ok2 and type(mv)=="number" and mv>0 then max_v=mv; break end
             end
-            local r = math.clamp(cur / max_v, 0, 1)
-            hp_cache[pl] = {r=r, m=2}
-            return r
+            return math.clamp(cur/max_v,0,1)
         end
     end
-
-    -- método 3: varrer descendentes por IntValue/NumberValue com nome conhecido
-    for _, name in ipairs(HP_VALUE_NAMES) do
-        local v = char:FindFirstChild(name, true)   -- recursive
+    for _,name in ipairs(HP_VAL) do
+        local v=char:FindFirstChild(name,true)
         if v and (v:IsA("IntValue") or v:IsA("NumberValue")) then
-            local cur = v.Value
-            -- tenta par MaxHealth no mesmo pai
-            local max_v = 100
-            local par = v.Parent
+            local max_v=100
+            local par=v.Parent
             if par then
-                for _, mn in ipairs({"MaxHealth","MaxHP","MaxHp","max_hp"}) do
-                    local mv = par:FindFirstChild(mn)
-                    if mv and (mv:IsA("IntValue") or mv:IsA("NumberValue")) and mv.Value > 0 then
-                        max_v = mv.Value; break
+                for _,mn in ipairs({"MaxHealth","MaxHP","MaxHp","max_hp"}) do
+                    local mv=par:FindFirstChild(mn)
+                    if mv and (mv:IsA("IntValue") or mv:IsA("NumberValue")) and mv.Value>0 then
+                        max_v=mv.Value; break
                     end
                 end
             end
-            local r = math.clamp(cur / max_v, 0, 1)
-            hp_cache[pl] = {r=r, m=3}
-            return r
+            return math.clamp(v.Value/max_v,0,1)
         end
     end
-
-    -- método 4: Arsenal-style DamageScr com SpawnedTick reset
-    local dmg_scr = char:FindFirstChild("DamageScr")
-    local dmg_val = dmg_scr and dmg_scr:FindFirstChild("Damage")
-    if dmg_val and (dmg_val:IsA("IntValue") or dmg_val:IsA("NumberValue")) then
-        local st = char:GetAttribute("SpawnedTick") or 0
-        local cache = hp_cache[pl]
-        if not cache or cache.spawn_tick ~= st then
-            hp_cache[pl] = {spawn_tick=st, m=4}
-            dmg_val.Value = 0
-        end
-        local r = math.clamp(1 - dmg_val.Value / 100, 0, 1)
-        hp_cache[pl].r = r
-        return r
-    end
-
-    -- nenhum método funcionou — retorna nil (barra cinza)
-    hp_cache[pl] = {r=nil, m=0}
     return nil
 end
 
--- ── CHAR ALIVE CHECK UNIVERSAL ───────────────────────────────
--- verifica se o personagem está vivo sem depender só de Humanoid
-local function char_is_alive(char, hum)
+local function char_is_alive(char,hum)
     if not char then return false end
-    -- tem Humanoid? usa ela
-    if hum then
-        return hum.Health > 0
-    end
-    -- sem Humanoid: checa se tem pelo menos uma BasePart (pode ser NPC customizado)
-    for _, p in ipairs(char:GetChildren()) do
+    if hum then return hum.Health>0 end
+    for _,p in ipairs(char:GetChildren()) do
         if p:IsA("BasePart") then return true end
     end
     return false
 end
 
--- ── AIMBOT: anchor point universal ───────────────────────────
--- retorna a posição de mira ideal pra qualquer char
-local AIM_FALLBACK_PARTS = {
-    "Head","HumanoidRootPart","Torso","UpperTorso","LowerTorso",
-    "Neck","Spine","Chest","hrp","root","body"
-}
-local function get_aim_pos(char, prefer)
+local AIM_PARTS = {"Head","HumanoidRootPart","Torso","UpperTorso","LowerTorso","Chest","hrp"}
+local function get_aim_pos(char,prefer)
     if not char then return nil end
-    -- parte preferida primeiro
-    local p = char:FindFirstChild(prefer)
+    local p=char:FindFirstChild(prefer)
     if p and p:IsA("BasePart") then return p.Position end
-    -- fallback por nome comum
-    for _, name in ipairs(AIM_FALLBACK_PARTS) do
-        local fp = char:FindFirstChild(name)
+    for _,name in ipairs(AIM_PARTS) do
+        local fp=char:FindFirstChild(name)
         if fp and fp:IsA("BasePart") then return fp.Position end
     end
-    -- fallback total: centroide de todas as BaseParts
-    local sum, cnt = Vector3.zero, 0
-    for _, bp in ipairs(char:GetDescendants()) do
-        if bp:IsA("BasePart") then sum = sum + bp.Position; cnt += 1 end
+    local sum,cnt=Vector3.zero,0
+    for _,bp in ipairs(char:GetDescendants()) do
+        if bp:IsA("BasePart") then sum=sum+bp.Position; cnt+=1 end
     end
-    if cnt > 0 then return sum / cnt end
-    return nil
+    return cnt>0 and sum/cnt or nil
+end
+
+-- ── CHAMS FOLDER ─────────────────────────────────────────────
+local chams_folder
+pcall(function()
+    chams_folder = workspace:FindFirstChild("tc_chams") or Instance.new("Folder")
+    chams_folder.Name   = "tc_chams"
+    chams_folder.Parent = workspace
+end)
+cleanups[#cleanups+1] = function()
+    pcall(function() if chams_folder then chams_folder:Destroy() end end)
 end
 
 -- ── ESP POOL ─────────────────────────────────────────────────
 local function esp_alloc(pl)
     local e = {
-        box      = new_draw("Square", {Visible=false,Thickness=1.5,Filled=false,Color=cfg.esp_color}),
-        name_lbl = new_draw("Text",   {Visible=false,Size=13,Font=Drawing.Fonts.UI,Center=true,Outline=true,Color=cfg.ui_text}),
-        dist_lbl = new_draw("Text",   {Visible=false,Size=11,Font=Drawing.Fonts.UI,Center=true,Outline=true,Color=cfg.ui_sub}),
-        hp_bg    = new_draw("Square", {Visible=false,Thickness=0,Filled=true,Color=Color3.fromRGB(20,20,20)}),
-        hp_bar   = new_draw("Square", {Visible=false,Thickness=0,Filled=true,Color=Color3.fromRGB(50,220,80)}),
+        box      = new_draw("Square",{Visible=false,Thickness=1.5,Filled=false,Color=cfg.esp_color}),
+        name_lbl = new_draw("Text",  {Visible=false,Size=13,Font=Drawing.Fonts.UI,Center=true,Outline=true,Color=cfg.ui_text}),
+        dist_lbl = new_draw("Text",  {Visible=false,Size=11,Font=Drawing.Fonts.UI,Center=true,Outline=true,Color=cfg.ui_sub}),
+        hp_bg    = new_draw("Square",{Visible=false,Thickness=0,Filled=true,Color=Color3.fromRGB(20,20,20)}),
+        hp_bar   = new_draw("Square",{Visible=false,Thickness=0,Filled=true,Color=Color3.fromRGB(50,220,80)}),
+        sel_box  = nil,
+        hi       = nil,
     }
-    esp_pool[pl] = e
-    return e
+    esp_pool[pl]=e; return e
 end
 
 local function esp_hide(e)
     if not e then return end
     e.box.Visible=false; e.name_lbl.Visible=false; e.dist_lbl.Visible=false
     e.hp_bg.Visible=false; e.hp_bar.Visible=false
+    if e.sel_box then e.sel_box.Visible=false end
+    if e.hi      then e.hi.Enabled=false end
 end
 
 local function esp_free(pl)
-    local e = esp_pool[pl]; if not e then return end
+    local e=esp_pool[pl]; if not e then return end
     e.box:Remove(); e.name_lbl:Remove(); e.dist_lbl:Remove()
     e.hp_bg:Remove(); e.hp_bar:Remove()
-    esp_pool[pl] = nil
-    hp_cache[pl] = nil
+    if e.sel_box then pcall(function() e.sel_box:Destroy() end) end
+    if e.hi      then pcall(function() e.hi:Destroy() end) end
+    esp_pool[pl]=nil; hp_cache[pl]=nil
 end
 
-conn("esp_leave", Players.PlayerRemoving:Connect(function(pl)
-    esp_free(pl)
-end))
+conn("esp_leave", Players.PlayerRemoving:Connect(function(pl) esp_free(pl) end))
 
 -- ── UPDATE ESP ───────────────────────────────────────────────
 local function update_esp()
     if not cfg.esp_enabled then
-        for _, e in pairs(esp_pool) do esp_hide(e) end
+        for _,e in pairs(esp_pool) do esp_hide(e) end
         return
     end
-    local lp_char = lp.Character
-    local lp_root = get_root(lp_char)
-    local lp_team = lp.Team
+    local lp_char=lp.Character
+    local lp_root=get_root(lp_char)
+    local lp_team=lp.Team
 
-    for _, pl in ipairs(Players:GetPlayers()) do
-        if pl == lp then continue end
-        if cfg.teamcheck and pl.Team == lp_team and pl.Team ~= nil then
-            if esp_pool[pl] then esp_hide(esp_pool[pl]) end
-            continue
+    for _,pl in ipairs(Players:GetPlayers()) do
+        if pl==lp then continue end
+        if cfg.teamcheck and pl.Team==lp_team and pl.Team~=nil then
+            if esp_pool[pl] then esp_hide(esp_pool[pl]) end; continue
         end
-
-        local char = pl.Character
+        local char=pl.Character
         if not char then
+            if esp_pool[pl] then esp_hide(esp_pool[pl]) end; continue
+        end
+        local hum=get_hum(char)
+        if not char_is_alive(char,hum) then
             if esp_pool[pl] then esp_hide(esp_pool[pl]) end
-            continue
+            hp_cache[pl]=nil; continue
         end
 
-        local hum = get_hum(char)
-
-        -- verifica vida de forma universal
-        if not char_is_alive(char, hum) then
-            if esp_pool[pl] then esp_hide(esp_pool[pl]) end
-            hp_cache[pl] = nil
-            continue
-        end
-
-        -- posição de referência para distância (anchor point universal)
         local anchor_pos
         do
-            local root = get_root(char)
-            if root then
-                anchor_pos = root.Position
+            local root=get_root(char)
+            if root then anchor_pos=root.Position
             else
-                -- sem HumanoidRootPart: centroide
-                local sum, cnt = Vector3.zero, 0
-                for _, bp in ipairs(char:GetDescendants()) do
-                    if bp:IsA("BasePart") then sum = sum + bp.Position; cnt += 1 end
+                local sum,cnt=Vector3.zero,0
+                for _,bp in ipairs(char:GetDescendants()) do
+                    if bp:IsA("BasePart") then sum=sum+bp.Position; cnt+=1 end
                 end
-                anchor_pos = cnt > 0 and (sum / cnt) or nil
+                anchor_pos=cnt>0 and sum/cnt or nil
             end
         end
-
         if not anchor_pos then
-            if esp_pool[pl] then esp_hide(esp_pool[pl]) end
-            continue
+            if esp_pool[pl] then esp_hide(esp_pool[pl]) end; continue
         end
 
-        local dist = lp_root and (anchor_pos - lp_root.Position).Magnitude or 0
-        if dist > cfg.esp_max_dist then
-            if esp_pool[pl] then esp_hide(esp_pool[pl]) end
-            continue
+        local dist=lp_root and (anchor_pos-lp_root.Position).Magnitude or 0
+        if dist>cfg.esp_max_dist then
+            if esp_pool[pl] then esp_hide(esp_pool[pl]) end; continue
         end
 
-        -- bounding box universal
-        local top_w, bot_w = get_char_bounds(char)
+        local top_w,bot_w=get_char_bounds(char)
         if not top_w or not bot_w then
-            if esp_pool[pl] then esp_hide(esp_pool[pl]) end
-            continue
+            if esp_pool[pl] then esp_hide(esp_pool[pl]) end; continue
         end
 
-        local tsp = w2s(top_w)
-        local bsp = w2s(bot_w)
-        local e   = esp_pool[pl] or esp_alloc(pl)
+        local tsp=w2s(top_w); local bsp=w2s(bot_w)
+        local e=esp_pool[pl] or esp_alloc(pl)
         if not tsp or not bsp then esp_hide(e); continue end
 
-        local bh = math.abs(bsp.Y - tsp.Y)
-        if bh < 2 then esp_hide(e); continue end   -- fora de tela / muito distante
-        local bw = bh * 0.55
-        local bx = (tsp.X + bsp.X) / 2 - bw / 2
-        local by = math.min(tsp.Y, bsp.Y)
+        local bh=math.abs(bsp.Y-tsp.Y)
+        if bh<2 then esp_hide(e); continue end
+        local bw=bh*0.55
+        local bx=(tsp.X+bsp.X)/2-bw/2
+        local by=math.min(tsp.Y,bsp.Y)
 
         -- box
         if cfg.esp_boxes then
-            e.box.Position = Vector2.new(bx, by)
-            e.box.Size     = Vector2.new(bw, bh)
-            e.box.Color    = cfg.esp_color
-            e.box.Visible  = true
-        else e.box.Visible = false end
+            e.box.Position=Vector2.new(bx,by); e.box.Size=Vector2.new(bw,bh)
+            e.box.Color=cfg.esp_color; e.box.Visible=true
+        else e.box.Visible=false end
 
         -- nome
         if cfg.esp_names then
-            e.name_lbl.Position = Vector2.new(bx + bw/2, by - 16)
-            e.name_lbl.Text     = pl.DisplayName
-            e.name_lbl.Visible  = true
-        else e.name_lbl.Visible = false end
+            e.name_lbl.Position=Vector2.new(bx+bw/2,by-16)
+            e.name_lbl.Text=pl.DisplayName; e.name_lbl.Visible=true
+        else e.name_lbl.Visible=false end
 
         -- distância
         if cfg.esp_dist then
-            e.dist_lbl.Position = Vector2.new(bx + bw/2, by + bh + 2)
-            e.dist_lbl.Text     = string.format("%.0fm", dist)
-            e.dist_lbl.Visible  = true
-        else e.dist_lbl.Visible = false end
+            e.dist_lbl.Position=Vector2.new(bx+bw/2,by+bh+2)
+            e.dist_lbl.Text=string.format("%.0fm",dist); e.dist_lbl.Visible=true
+        else e.dist_lbl.Visible=false end
 
-        -- health bar universal
+        -- health
         if cfg.esp_health then
-            local r   = resolve_hp(pl, char, hum)
-            local bx_ = bx - 7
-
-            e.hp_bg.Position = Vector2.new(bx_, by)
-            e.hp_bg.Size     = Vector2.new(4, bh)
-            e.hp_bg.Visible  = true
-
-            if r ~= nil then
-                -- ratio conhecido — cor verde→vermelho
-                local bh_ = math.max(bh * r, 1)
-                e.hp_bar.Position = Vector2.new(bx_, by + bh - bh_)
-                e.hp_bar.Size     = Vector2.new(4, bh_)
-                e.hp_bar.Color    = Color3.fromRGB(
-                    math.floor(50  + 170 * (1 - r) + 0.5),
-                    math.floor(220 * r              + 0.5),
-                    50)
+            local r=resolve_hp(pl,char,hum)
+            local bx_=bx-7
+            e.hp_bg.Position=Vector2.new(bx_,by); e.hp_bg.Size=Vector2.new(4,bh); e.hp_bg.Visible=true
+            if r~=nil then
+                local bh_=math.max(bh*r,1)
+                e.hp_bar.Position=Vector2.new(bx_,by+bh-bh_); e.hp_bar.Size=Vector2.new(4,bh_)
+                e.hp_bar.Color=Color3.fromRGB(math.floor(50+170*(1-r)+0.5),math.floor(220*r+0.5),50)
             else
-                -- HP desconhecido — barra cinza cheia (vivo mas sem dado)
-                e.hp_bar.Position = Vector2.new(bx_, by)
-                e.hp_bar.Size     = Vector2.new(4, bh)
-                e.hp_bar.Color    = Color3.fromRGB(130, 130, 130)
+                e.hp_bar.Position=Vector2.new(bx_,by); e.hp_bar.Size=Vector2.new(4,bh)
+                e.hp_bar.Color=Color3.fromRGB(130,130,130)
             end
-            e.hp_bar.Visible = true
+            e.hp_bar.Visible=true
+        else e.hp_bg.Visible=false; e.hp_bar.Visible=false end
+
+        -- ── CHAMS SelectionBox ───────────────────────────────
+        if cfg.chams_sel then
+            if not e.sel_box then
+                local sb=Instance.new("SelectionBox")
+                sb.Name="tc_sel"; sb.Color3=cfg.chams_color
+                sb.LineThickness=0.05
+                sb.SurfaceColor3=cfg.chams_color
+                sb.SurfaceTransparency=1
+                sb.Adornee=char; sb.Parent=chams_folder
+                e.sel_box=sb
+            else
+                e.sel_box.Color3=cfg.chams_color
+                e.sel_box.SurfaceColor3=cfg.chams_color
+                e.sel_box.Adornee=char
+                e.sel_box.Visible=true
+            end
         else
-            e.hp_bg.Visible  = false
-            e.hp_bar.Visible = false
+            if e.sel_box then e.sel_box.Visible=false end
+        end
+
+        -- ── CHAMS Highlight ──────────────────────────────────
+        if cfg.chams_hi then
+            if not e.hi then
+                local hi=Instance.new("Highlight")
+                hi.Name="tc_hi"; hi.FillColor=cfg.chams_color
+                hi.OutlineColor=Color3.new(1,1,1)
+                hi.FillTransparency=cfg.chams_fill_t
+                hi.OutlineTransparency=0
+                hi.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+                hi.Adornee=char; hi.Parent=chams_folder
+                hi.Enabled=true; e.hi=hi
+            else
+                e.hi.FillColor=cfg.chams_color
+                e.hi.FillTransparency=cfg.chams_fill_t
+                e.hi.Adornee=char; e.hi.Enabled=true
+            end
+        else
+            if e.hi then e.hi.Enabled=false end
         end
     end
 end
 
 -- ── FOV CIRCLE ───────────────────────────────────────────────
-local fov_circle = Drawing.new("Circle")
+local fov_circle=Drawing.new("Circle")
 fov_circle.Visible=false; fov_circle.Filled=false
 fov_circle.Thickness=1; fov_circle.Color=Color3.fromRGB(220,220,220)
-fov_circle.NumSides=64
-drawings[#drawings+1] = fov_circle
+fov_circle.NumSides=64; drawings[#drawings+1]=fov_circle
 
 local function update_fov_circle()
-    local vp = cam.ViewportSize
-    fov_circle.Position = Vector2.new(vp.X/2, vp.Y/2)
-    fov_circle.Radius   = cfg.aim_fov
-    fov_circle.Visible  = cfg.aim_enabled
+    local vp=cam.ViewportSize
+    fov_circle.Position=Vector2.new(vp.X/2,vp.Y/2)
+    fov_circle.Radius=cfg.aim_fov
+    fov_circle.Visible=cfg.aim_enabled
 end
 
--- ── AIM STATE ─────────────────────────────────────────────────
-local aim_last_sp = nil   -- última screen pos do target (para prediction)
-local aim_last_t  = 0     -- tick do último frame com target válido
+-- ── AIM ──────────────────────────────────────────────────────
+local aim_last_sp,aim_last_t=nil,0
 
 local function get_aim_target()
-    local vp      = cam.ViewportSize
-    local center  = Vector2.new(vp.X/2, vp.Y/2)
-    local lp_team = lp.Team
-    local best_pl, best_sp, best_d = nil, nil, math.huge
-    for _, pl in ipairs(Players:GetPlayers()) do
-        if pl == lp then continue end
-        if cfg.aim_teamcheck and pl.Team == lp_team and pl.Team ~= nil then continue end
-        local char = pl.Character
-        if not char then continue end
-        local hum = get_hum(char)
-        -- verifica vida de forma universal (mesmo critério do ESP)
-        if not char_is_alive(char, hum) then continue end
-        -- posição de mira universal: parte preferida com fallback em cascata
-        local aim_pos = get_aim_pos(char, cfg.aim_part)
-        if not aim_pos then continue end
-        local sp = w2s(aim_pos)
-        if not sp then continue end
-        local d = (sp - center).Magnitude
-        if d < cfg.aim_fov and d < best_d then
-            best_d=d; best_pl=pl; best_sp=sp
-        end
+    local vp=cam.ViewportSize
+    local center=Vector2.new(vp.X/2,vp.Y/2)
+    local lp_team=lp.Team
+    local best_pl,best_sp,best_d=nil,nil,math.huge
+    for _,pl in ipairs(Players:GetPlayers()) do
+        if pl==lp then continue end
+        if cfg.aim_teamcheck and pl.Team==lp_team and pl.Team~=nil then continue end
+        local char=pl.Character; if not char then continue end
+        local hum=get_hum(char)
+        if not char_is_alive(char,hum) then continue end
+        local aim_pos=get_aim_pos(char,cfg.aim_part); if not aim_pos then continue end
+        local sp=w2s(aim_pos); if not sp then continue end
+        local d=(sp-center).Magnitude
+        if d<cfg.aim_fov and d<best_d then best_d=d; best_pl=pl; best_sp=sp end
     end
-    return best_pl, best_sp
+    return best_pl,best_sp
 end
 
 -- ── GUI HELPERS ───────────────────────────────────────────────
-local function mi(class, props, parent)
-    local i = Instance.new(class)
-    if class == "ScreenGui" then guis[#guis+1] = i end
+local function mi(class,props,parent)
+    local i=Instance.new(class)
+    if class=="ScreenGui" then guis[#guis+1]=i end
     for k,v in pairs(props) do pcall(function() i[k]=v end) end
-    if parent then i.Parent = parent end
+    if parent then i.Parent=parent end
     return i
 end
-
-local function tw(inst, goal, t, st, dir)
-    local info = TweenInfo.new(t or 0.2, st or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out)
-    local t_ = TweenService:Create(inst, info, goal); t_:Play(); return t_
+local function tw(inst,goal,t,st,dir)
+    local info=TweenInfo.new(t or 0.2,st or Enum.EasingStyle.Quad,dir or Enum.EasingDirection.Out)
+    local t_=TweenService:Create(inst,info,goal); t_:Play(); return t_
 end
 
 -- ── SCREENGUI ────────────────────────────────────────────────
-local sg = mi("ScreenGui", {
-    Name=GUI_NAME,
-    ResetOnSpawn=false,
-    ZIndexBehavior=Enum.ZIndexBehavior.Sibling,
-    IgnoreGuiInset=true,
-}, lp:WaitForChild("PlayerGui"))
+local sg=mi("ScreenGui",{
+    Name=GUI_NAME,ResetOnSpawn=false,
+    ZIndexBehavior=Enum.ZIndexBehavior.Sibling,IgnoreGuiInset=true,
+},lp:WaitForChild("PlayerGui"))
 
-local main = mi("Frame", {
-    Name="Main",
-    ZIndex=2,
-    Size=UDim2.new(0,560,0,420),
-    Position=UDim2.new(0.5,-280,0.5,-210),
-    BackgroundColor3=cfg.ui_theme,
-    BackgroundTransparency=0.05,
-    BorderSizePixel=0,
-    ClipsDescendants=true,
-}, sg)
-mi("UICorner", {CornerRadius=UDim.new(0,10)}, main)
-mi("UIStroke", {Color=Color3.fromRGB(45,45,45), Thickness=1}, main)
+local main=mi("Frame",{
+    Name="Main",ZIndex=2,
+    Size=UDim2.new(0,560,0,420),Position=UDim2.new(0.5,-280,0.5,-210),
+    BackgroundColor3=cfg.ui_theme,BackgroundTransparency=0.05,
+    BorderSizePixel=0,ClipsDescendants=true,
+},sg)
+mi("UICorner",{CornerRadius=UDim.new(0,10)},main)
+mi("UIStroke",{Color=Color3.fromRGB(45,45,45),Thickness=1},main)
 
 -- ── HEADER ───────────────────────────────────────────────────
-local header = mi("Frame", {
-    Size=UDim2.new(1,0,0,70),
-    BackgroundColor3=Color3.fromRGB(8,8,8),
-    BorderSizePixel=0,
-}, main)
-mi("UIStroke", {
-    Color=Color3.fromRGB(40,40,40), Thickness=1,
-    ApplyStrokeMode=Enum.ApplyStrokeMode.Border
-}, header)
+local header=mi("Frame",{
+    Size=UDim2.new(1,0,0,70),BackgroundColor3=Color3.fromRGB(8,8,8),BorderSizePixel=0,
+},main)
+mi("UIStroke",{Color=Color3.fromRGB(40,40,40),Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border},header)
 
-local AV_SIZE = UDim2.new(0,50,0,50)
-local AV_POS  = UDim2.new(0,12,0.5,-25)
-
-local av_f = mi("Frame", {
-    Size=AV_SIZE, Position=AV_POS,
-    BackgroundColor3=Color3.fromRGB(30,30,30), BorderSizePixel=0,
-}, header)
-mi("UICorner", {CornerRadius=UDim.new(1,0)}, av_f)
-local av_img = mi("ImageLabel", {
-    Size=UDim2.new(0.96,0,0.96,0), Position=UDim2.new(0.02,0,0.02,0),
+local AV_SZ=UDim2.new(0,50,0,50); local AV_POS=UDim2.new(0,12,0.5,-25)
+local av_f=mi("Frame",{Size=AV_SZ,Position=AV_POS,BackgroundColor3=Color3.fromRGB(30,30,30),BorderSizePixel=0},header)
+mi("UICorner",{CornerRadius=UDim.new(1,0)},av_f)
+local av_img=mi("ImageLabel",{
+    Size=UDim2.new(0.96,0,0.96,0),Position=UDim2.new(0.02,0,0.02,0),
     BackgroundTransparency=1,
     Image="rbxthumb://type=AvatarHeadShot&id="..lp.UserId.."&w=100&h=100",
-}, av_f)
-mi("UICorner", {CornerRadius=UDim.new(1,0)}, av_img)
+},av_f)
+mi("UICorner",{CornerRadius=UDim.new(1,0)},av_img)
+local av_mask=mi("Frame",{Size=AV_SZ,Position=AV_POS,BackgroundTransparency=1,BorderSizePixel=0},header)
+mi("UICorner",{CornerRadius=UDim.new(1,0)},av_mask)
+mi("UIStroke",{Color=Color3.fromRGB(8,8,8),Thickness=10,ApplyStrokeMode=Enum.ApplyStrokeMode.Border},av_mask)
+local av_ring=mi("Frame",{Size=AV_SZ,Position=AV_POS,BackgroundTransparency=1,BorderSizePixel=0},header)
+mi("UICorner",{CornerRadius=UDim.new(1,0)},av_ring)
+reg(mi("UIStroke",{Color=cfg.ui_accent,Thickness=1.5,ApplyStrokeMode=Enum.ApplyStrokeMode.Border},av_ring),"Color")
 
-local av_mask = mi("Frame", {
-    Size=AV_SIZE, Position=AV_POS, BackgroundTransparency=1, BorderSizePixel=0,
-}, header)
-mi("UICorner", {CornerRadius=UDim.new(1,0)}, av_mask)
-mi("UIStroke", {
-    Color=Color3.fromRGB(8,8,8), Thickness=10,
-    ApplyStrokeMode=Enum.ApplyStrokeMode.Border,
-}, av_mask)
+mi("TextLabel",{Size=UDim2.new(0,250,0,22),Position=UDim2.new(0,72,0,8),BackgroundTransparency=1,
+    Text="TONY COUNTRY",TextColor3=Color3.new(1,1,1),TextSize=16,Font=Enum.Font.GothamBold,
+    TextXAlignment=Enum.TextXAlignment.Left},header)
+mi("TextLabel",{Size=UDim2.new(0,250,0,16),Position=UDim2.new(0,72,0,32),BackgroundTransparency=1,
+    Text=lp.DisplayName,TextColor3=cfg.ui_text,TextSize=12,Font=Enum.Font.Gotham,
+    TextXAlignment=Enum.TextXAlignment.Left},header)
+mi("TextLabel",{Size=UDim2.new(0,250,0,14),Position=UDim2.new(0,72,0,50),BackgroundTransparency=1,
+    Text="@"..lp.Name,TextColor3=cfg.ui_sub,TextSize=11,Font=Enum.Font.Gotham,
+    TextXAlignment=Enum.TextXAlignment.Left},header)
 
-local av_ring = mi("Frame", {
-    Size=AV_SIZE, Position=AV_POS, BackgroundTransparency=1, BorderSizePixel=0,
-}, header)
-mi("UICorner", {CornerRadius=UDim.new(1,0)}, av_ring)
-reg(mi("UIStroke", {
-    Color=cfg.ui_accent, Thickness=1.5,
-    ApplyStrokeMode=Enum.ApplyStrokeMode.Border,
-}, av_ring), "Color")
+local fps_lbl=mi("TextLabel",{Size=UDim2.new(0,100,0,14),Position=UDim2.new(1,-112,0,8),
+    BackgroundTransparency=1,Text="FPS: --",TextColor3=cfg.ui_sub,TextSize=11,
+    Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Right},header)
+local ping_lbl=mi("TextLabel",{Size=UDim2.new(0,100,0,14),Position=UDim2.new(1,-112,0,25),
+    BackgroundTransparency=1,Text="PING: --",TextColor3=cfg.ui_sub,TextSize=11,
+    Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Right},header)
 
-mi("TextLabel", {
-    Size=UDim2.new(0,250,0,22), Position=UDim2.new(0,72,0,8),
-    BackgroundTransparency=1, Text="TONY COUNTRY",
-    TextColor3=Color3.new(1,1,1), TextSize=16, Font=Enum.Font.GothamBold,
-    TextXAlignment=Enum.TextXAlignment.Left,
-}, header)
-mi("TextLabel", {
-    Size=UDim2.new(0,250,0,16), Position=UDim2.new(0,72,0,32),
-    BackgroundTransparency=1, Text=lp.DisplayName,
-    TextColor3=cfg.ui_text, TextSize=12, Font=Enum.Font.Gotham,
-    TextXAlignment=Enum.TextXAlignment.Left,
-}, header)
-mi("TextLabel", {
-    Size=UDim2.new(0,250,0,14), Position=UDim2.new(0,72,0,50),
-    BackgroundTransparency=1, Text="@"..lp.Name,
-    TextColor3=cfg.ui_sub, TextSize=11, Font=Enum.Font.Gotham,
-    TextXAlignment=Enum.TextXAlignment.Left,
-}, header)
-
-local fps_lbl = mi("TextLabel", {
-    Size=UDim2.new(0,100,0,14), Position=UDim2.new(1,-112,0,8),
-    BackgroundTransparency=1, Text="FPS: --",
-    TextColor3=cfg.ui_sub, TextSize=11, Font=Enum.Font.Gotham,
-    TextXAlignment=Enum.TextXAlignment.Right,
-}, header)
-local ping_lbl = mi("TextLabel", {
-    Size=UDim2.new(0,100,0,14), Position=UDim2.new(1,-112,0,25),
-    BackgroundTransparency=1, Text="PING: --",
-    TextColor3=cfg.ui_sub, TextSize=11, Font=Enum.Font.Gotham,
-    TextXAlignment=Enum.TextXAlignment.Right,
-}, header)
-
--- ── DRAG ─────────────────────────────────────────────────────
+-- ── DRAG (header) ─────────────────────────────────────────────
 do
-    local drag, ds, fs = false, nil, nil
-    conn("db", header.InputBegan:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 then
-            drag=true; ds=inp.Position; fs=main.Position
+    local drag,ds,fs=false,nil,nil
+    conn("db",header.InputBegan:Connect(function(inp)
+        if inp.UserInputType==Enum.UserInputType.MouseButton1 then drag=true;ds=inp.Position;fs=main.Position end
+    end))
+    conn("dc",UserInputService.InputChanged:Connect(function(inp)
+        if drag and inp.UserInputType==Enum.UserInputType.MouseMovement then
+            local d=inp.Position-ds
+            main.Position=UDim2.new(fs.X.Scale,fs.X.Offset+d.X,fs.Y.Scale,fs.Y.Offset+d.Y)
         end
     end))
-    conn("dc", UserInputService.InputChanged:Connect(function(inp)
-        if drag and inp.UserInputType == Enum.UserInputType.MouseMovement then
-            local d = inp.Position - ds
-            main.Position = UDim2.new(fs.X.Scale, fs.X.Offset+d.X, fs.Y.Scale, fs.Y.Offset+d.Y)
-        end
-    end))
-    conn("de", UserInputService.InputEnded:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 then drag=false end
+    conn("de",UserInputService.InputEnded:Connect(function(inp)
+        if inp.UserInputType==Enum.UserInputType.MouseButton1 then drag=false end
     end))
 end
 
--- ── SIDEBAR ───────────────────────────────────────────────────
-local sidebar = mi("Frame", {
-    Size=UDim2.new(0,120,1,-70), Position=UDim2.new(0,0,0,70),
-    BackgroundColor3=Color3.fromRGB(14,14,14), BorderSizePixel=0,
-}, main)
-mi("UIListLayout", {
-    FillDirection=Enum.FillDirection.Vertical,
+-- ── SIDEBAR + CONTENT ─────────────────────────────────────────
+local sidebar=mi("Frame",{Size=UDim2.new(0,120,1,-70),Position=UDim2.new(0,0,0,70),
+    BackgroundColor3=Color3.fromRGB(14,14,14),BorderSizePixel=0},main)
+mi("UIListLayout",{FillDirection=Enum.FillDirection.Vertical,
     HorizontalAlignment=Enum.HorizontalAlignment.Center,
-    Padding=UDim.new(0,2), SortOrder=Enum.SortOrder.LayoutOrder,
-}, sidebar)
-mi("UIPadding", {PaddingTop=UDim.new(0,8)}, sidebar)
+    Padding=UDim.new(0,2),SortOrder=Enum.SortOrder.LayoutOrder},sidebar)
+mi("UIPadding",{PaddingTop=UDim.new(0,8)},sidebar)
 
-local content = mi("Frame", {
-    Size=UDim2.new(1,-120,1,-70), Position=UDim2.new(0,120,0,70),
-    BackgroundColor3=Color3.fromRGB(12,12,12), BorderSizePixel=0,
-    ClipsDescendants=true,
-}, main)
+local content=mi("Frame",{Size=UDim2.new(1,-120,1,-70),Position=UDim2.new(0,120,0,70),
+    BackgroundColor3=Color3.fromRGB(12,12,12),BorderSizePixel=0,ClipsDescendants=true},main)
 
--- ── PAGES ─────────────────────────────────────────────────────
-local TABS  = {"Início","Visual","Aimbot","Ferramentas","Destruct"}
-local pages = {}
-for _, name in ipairs(TABS) do
-    local p = mi("ScrollingFrame", {
-        Name=name, Size=UDim2.new(1,0,1,0), BackgroundTransparency=1,
-        BorderSizePixel=0, ScrollBarThickness=3,
-        ScrollBarImageColor3=cfg.ui_accent,
-        CanvasSize=UDim2.new(0,0,0,0),
-        AutomaticCanvasSize=Enum.AutomaticSize.Y,
-        Visible=false,
-    }, content)
-    reg(p, "ScrollBarImageColor3")
-    mi("UIPadding", {
-        PaddingTop=UDim.new(0,10), PaddingLeft=UDim.new(0,12),
-        PaddingRight=UDim.new(0,12), PaddingBottom=UDim.new(0,10),
-    }, p)
-    mi("UIListLayout", {
-        FillDirection=Enum.FillDirection.Vertical,
+-- ── PAGES ────────────────────────────────────────────────────
+local TABS={"Início","Visual","Aimbot","Ferramentas","Destruct"}
+local pages={}
+for _,name in ipairs(TABS) do
+    local p=mi("ScrollingFrame",{Name=name,Size=UDim2.new(1,0,1,0),BackgroundTransparency=1,
+        BorderSizePixel=0,ScrollBarThickness=3,ScrollBarImageColor3=cfg.ui_accent,
+        CanvasSize=UDim2.new(0,0,0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,Visible=false},content)
+    reg(p,"ScrollBarImageColor3")
+    mi("UIPadding",{PaddingTop=UDim.new(0,10),PaddingLeft=UDim.new(0,12),
+        PaddingRight=UDim.new(0,12),PaddingBottom=UDim.new(0,10)},p)
+    mi("UIListLayout",{FillDirection=Enum.FillDirection.Vertical,
         HorizontalAlignment=Enum.HorizontalAlignment.Center,
-        Padding=UDim.new(0,8), SortOrder=Enum.SortOrder.LayoutOrder,
-    }, p)
-    pages[name] = p
+        Padding=UDim.new(0,8),SortOrder=Enum.SortOrder.LayoutOrder},p)
+    pages[name]=p
 end
 
 -- ── WIDGETS ───────────────────────────────────────────────────
-local function sec(parent, text)
-    local f = mi("Frame", {Size=UDim2.new(1,0,0,20), BackgroundTransparency=1}, parent)
-    reg(mi("TextLabel", {
-        Size=UDim2.new(1,0,1,0), BackgroundTransparency=1,
-        Text=text, TextColor3=cfg.ui_accent, TextSize=11,
-        Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left,
-    }, f), "TextColor3")
+local function sec(parent,text)
+    local f=mi("Frame",{Size=UDim2.new(1,0,0,20),BackgroundTransparency=1},parent)
+    reg(mi("TextLabel",{Size=UDim2.new(1,0,1,0),BackgroundTransparency=1,Text=text,
+        TextColor3=cfg.ui_accent,TextSize=11,Font=Enum.Font.GothamBold,
+        TextXAlignment=Enum.TextXAlignment.Left},f),"TextColor3")
 end
 
-local function make_toggle(parent, label, default, cb)
-    local row = mi("Frame", {
-        Size=UDim2.new(1,0,0,32),
-        BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
-    }, parent)
-    mi("UICorner", {CornerRadius=UDim.new(0,6)}, row)
-    mi("TextLabel", {
-        Size=UDim2.new(1,-54,1,0), Position=UDim2.new(0,10,0,0),
-        BackgroundTransparency=1, Text=label, TextColor3=cfg.ui_text,
-        TextSize=12, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
-    }, row)
-    local track = mi("Frame", {
-        Size=UDim2.new(0,38,0,20), Position=UDim2.new(1,-48,0.5,-10),
-        BackgroundColor3=Color3.fromRGB(40,40,40), BorderSizePixel=0,
-    }, row)
-    mi("UICorner", {CornerRadius=UDim.new(1,0)}, track)
-    local knob = mi("Frame", {
-        Size=UDim2.new(0,16,0,16), Position=UDim2.new(0,2,0.5,-8),
-        BackgroundColor3=Color3.fromRGB(150,150,150), BorderSizePixel=0,
-    }, track)
-    mi("UICorner", {CornerRadius=UDim.new(1,0)}, knob)
-    local state = default or false
+local function make_toggle(parent,label,default,cb)
+    local row=mi("Frame",{Size=UDim2.new(1,0,0,32),
+        BackgroundColor3=Color3.fromRGB(20,20,20),BorderSizePixel=0},parent)
+    mi("UICorner",{CornerRadius=UDim.new(0,6)},row)
+    mi("TextLabel",{Size=UDim2.new(1,-54,1,0),Position=UDim2.new(0,10,0,0),
+        BackgroundTransparency=1,Text=label,TextColor3=cfg.ui_text,
+        TextSize=12,Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left},row)
+    local track=mi("Frame",{Size=UDim2.new(0,38,0,20),Position=UDim2.new(1,-48,0.5,-10),
+        BackgroundColor3=Color3.fromRGB(40,40,40),BorderSizePixel=0},row)
+    mi("UICorner",{CornerRadius=UDim.new(1,0)},track)
+    local knob=mi("Frame",{Size=UDim2.new(0,16,0,16),Position=UDim2.new(0,2,0.5,-8),
+        BackgroundColor3=Color3.fromRGB(150,150,150),BorderSizePixel=0},track)
+    mi("UICorner",{CornerRadius=UDim.new(1,0)},knob)
+    local state=default or false
     local function refresh()
-        tw(track, {BackgroundColor3=state and cfg.ui_accent or Color3.fromRGB(40,40,40)}, 0.15)
-        tw(knob, {
-            Position=state and UDim2.new(1,-18,0.5,-8) or UDim2.new(0,2,0.5,-8),
-            BackgroundColor3=state and Color3.new(1,1,1) or Color3.fromRGB(150,150,150),
-        }, 0.15)
+        tw(track,{BackgroundColor3=state and cfg.ui_accent or Color3.fromRGB(40,40,40)},0.15)
+        tw(knob,{Position=state and UDim2.new(1,-18,0.5,-8) or UDim2.new(0,2,0.5,-8),
+            BackgroundColor3=state and Color3.new(1,1,1) or Color3.fromRGB(150,150,150)},0.15)
     end
-    theme_fns[#theme_fns+1] = function()
-        if state then track.BackgroundColor3 = cfg.ui_accent end
-    end
+    theme_fns[#theme_fns+1]=function() if state then track.BackgroundColor3=cfg.ui_accent end end
     refresh()
     row.InputBegan:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 then
-            state = not state; refresh(); cb(state)
-        end
+        if inp.UserInputType==Enum.UserInputType.MouseButton1 then state=not state;refresh();cb(state) end
     end)
 end
 
-local function make_slider(parent, label, min_, max_, default, fmt, cb)
-    local row = mi("Frame", {
-        Size=UDim2.new(1,0,0,46),
-        BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
-    }, parent)
-    mi("UICorner", {CornerRadius=UDim.new(0,6)}, row)
-    mi("TextLabel", {
-        Size=UDim2.new(1,0,0,20), Position=UDim2.new(0,10,0,4),
-        BackgroundTransparency=1, Text=label, TextColor3=cfg.ui_text,
-        TextSize=12, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
-    }, row)
-    local val_lbl = mi("TextLabel", {
-        Size=UDim2.new(0,60,0,20), Position=UDim2.new(1,-68,0,4),
-        BackgroundTransparency=1, Text=string.format(fmt or "%d", default),
-        TextColor3=cfg.ui_sub, TextSize=11, Font=Enum.Font.Gotham,
-        TextXAlignment=Enum.TextXAlignment.Right,
-    }, row)
-    local track = mi("Frame", {
-        Size=UDim2.new(1,-20,0,4), Position=UDim2.new(0,10,0,30),
-        BackgroundColor3=Color3.fromRGB(40,40,40), BorderSizePixel=0,
-    }, row)
-    mi("UICorner", {CornerRadius=UDim.new(1,0)}, track)
-    local ratio = (default-min_)/(max_-min_)
-    local fill = mi("Frame", {
-        Size=UDim2.new(ratio,0,1,0),
-        BackgroundColor3=cfg.ui_accent, BorderSizePixel=0,
-    }, track)
-    mi("UICorner", {CornerRadius=UDim.new(1,0)}, fill)
-    reg(fill, "BackgroundColor3")
-    local knob = mi("Frame", {
-        Size=UDim2.new(0,12,0,12), AnchorPoint=Vector2.new(0.5,0.5),
-        Position=UDim2.new(ratio,0,0.5,0),
-        BackgroundColor3=Color3.new(1,1,1), BorderSizePixel=0,
-    }, track)
-    mi("UICorner", {CornerRadius=UDim.new(1,0)}, knob)
-
-    local hit = mi("TextButton", {
-        Size=UDim2.new(1,-10,0,26), Position=UDim2.new(0,5,0,20),
-        BackgroundTransparency=1, Text="", AutoButtonColor=false, ZIndex=3,
-    }, row)
-
-    local dragging_sl = false
+local function make_slider(parent,label,min_,max_,default,fmt,cb)
+    local row=mi("Frame",{Size=UDim2.new(1,0,0,46),
+        BackgroundColor3=Color3.fromRGB(20,20,20),BorderSizePixel=0},parent)
+    mi("UICorner",{CornerRadius=UDim.new(0,6)},row)
+    mi("TextLabel",{Size=UDim2.new(1,0,0,20),Position=UDim2.new(0,10,0,4),
+        BackgroundTransparency=1,Text=label,TextColor3=cfg.ui_text,
+        TextSize=12,Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left},row)
+    local val_lbl=mi("TextLabel",{Size=UDim2.new(0,60,0,20),Position=UDim2.new(1,-68,0,4),
+        BackgroundTransparency=1,Text=string.format(fmt or "%d",default),
+        TextColor3=cfg.ui_sub,TextSize=11,Font=Enum.Font.Gotham,
+        TextXAlignment=Enum.TextXAlignment.Right},row)
+    local track=mi("Frame",{Size=UDim2.new(1,-20,0,4),Position=UDim2.new(0,10,0,30),
+        BackgroundColor3=Color3.fromRGB(40,40,40),BorderSizePixel=0},row)
+    mi("UICorner",{CornerRadius=UDim.new(1,0)},track)
+    local ratio=(default-min_)/(max_-min_)
+    local fill=mi("Frame",{Size=UDim2.new(ratio,0,1,0),BackgroundColor3=cfg.ui_accent,BorderSizePixel=0},track)
+    mi("UICorner",{CornerRadius=UDim.new(1,0)},fill); reg(fill,"BackgroundColor3")
+    local knob=mi("Frame",{Size=UDim2.new(0,12,0,12),AnchorPoint=Vector2.new(0.5,0.5),
+        Position=UDim2.new(ratio,0,0.5,0),BackgroundColor3=Color3.new(1,1,1),BorderSizePixel=0},track)
+    mi("UICorner",{CornerRadius=UDim.new(1,0)},knob)
+    local hit=mi("TextButton",{Size=UDim2.new(1,-10,0,26),Position=UDim2.new(0,5,0,20),
+        BackgroundTransparency=1,Text="",AutoButtonColor=false,ZIndex=3},row)
+    local dragging_sl=false
     local function apply(x)
-        local abs = track.AbsolutePosition; local sz = track.AbsoluteSize
-        local t_  = math.clamp((x - abs.X)/sz.X, 0, 1)
-        local v   = math.floor(min_ + (max_-min_)*t_ + 0.5)
-        local tt  = (v-min_)/(max_-min_)
-        fill.Size     = UDim2.new(tt,0,1,0)
-        knob.Position = UDim2.new(tt,0,0.5,0)
-        val_lbl.Text  = string.format(fmt or "%d", v)
-        cb(v)
+        local abs=track.AbsolutePosition; local sz=track.AbsoluteSize
+        local t_=math.clamp((x-abs.X)/sz.X,0,1)
+        local v=math.floor(min_+(max_-min_)*t_+0.5)
+        local tt=(v-min_)/(max_-min_)
+        fill.Size=UDim2.new(tt,0,1,0); knob.Position=UDim2.new(tt,0,0.5,0)
+        val_lbl.Text=string.format(fmt or "%d",v); cb(v)
     end
     hit.InputBegan:Connect(function(i)
-        if i.UserInputType==Enum.UserInputType.MouseButton1 then
-            dragging_sl = true
-            apply(i.Position.X)
-        end
+        if i.UserInputType==Enum.UserInputType.MouseButton1 then dragging_sl=true;apply(i.Position.X) end
     end)
-    conn("sle_"..label, UserInputService.InputEnded:Connect(function(i)
+    conn("sle_"..label,UserInputService.InputEnded:Connect(function(i)
         if i.UserInputType==Enum.UserInputType.MouseButton1 then dragging_sl=false end
     end))
-    conn("slm_"..label, UserInputService.InputChanged:Connect(function(i)
+    conn("slm_"..label,UserInputService.InputChanged:Connect(function(i)
         if not dragging_sl then return end
         if i.UserInputType~=Enum.UserInputType.MouseMovement then return end
         apply(i.Position.X)
     end))
 end
 
-local function make_btn(parent, label, color, cb)
-    local btn = mi("TextButton", {
-        Size=UDim2.new(1,0,0,34), BackgroundColor3=color or Color3.fromRGB(30,30,30),
-        BorderSizePixel=0, Text=label, TextColor3=Color3.new(1,1,1),
-        TextSize=13, Font=Enum.Font.GothamBold, AutoButtonColor=false,
-    }, parent)
-    mi("UICorner", {CornerRadius=UDim.new(0,6)}, btn)
+local function make_btn(parent,label,color,cb)
+    local btn=mi("TextButton",{Size=UDim2.new(1,0,0,34),BackgroundColor3=color or Color3.fromRGB(30,30,30),
+        BorderSizePixel=0,Text=label,TextColor3=Color3.new(1,1,1),
+        TextSize=13,Font=Enum.Font.GothamBold,AutoButtonColor=false},parent)
+    mi("UICorner",{CornerRadius=UDim.new(0,6)},btn)
     btn.MouseEnter:Connect(function() tw(btn,{BackgroundTransparency=0.3},0.1) end)
     btn.MouseLeave:Connect(function() tw(btn,{BackgroundTransparency=0},0.1) end)
     btn.MouseButton1Click:Connect(cb)
     return btn
 end
 
-local function make_gradient_bar(parent, label, init_t, seq, on_change)
-    local row = mi("Frame", {
-        Size=UDim2.new(1,0,0,46),
-        BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
-    }, parent)
-    mi("UICorner", {CornerRadius=UDim.new(0,6)}, row)
-    mi("TextLabel", {
-        Size=UDim2.new(1,0,0,20), Position=UDim2.new(0,10,0,4),
-        BackgroundTransparency=1, Text=label, TextColor3=cfg.ui_text,
-        TextSize=12, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
-    }, row)
-    local track = mi("Frame", {
-        Size=UDim2.new(1,-20,0,10), Position=UDim2.new(0,10,0,28),
-        BackgroundColor3=Color3.new(1,1,1), BorderSizePixel=0,
-    }, row)
-    mi("UICorner", {CornerRadius=UDim.new(1,0)}, track)
-    local grad = mi("UIGradient", {Color=seq}, track)
-    local knob = mi("Frame", {
-        Size=UDim2.new(0,14,0,14), AnchorPoint=Vector2.new(0.5,0.5),
-        Position=UDim2.new(init_t,0,0.5,0),
-        BackgroundColor3=Color3.new(1,1,1), BorderSizePixel=0, ZIndex=2,
-    }, track)
-    mi("UICorner", {CornerRadius=UDim.new(1,0)}, knob)
-    mi("UIStroke", {Color=Color3.new(0,0,0), Thickness=1.5}, knob)
+-- ── COLOR PICKER (reutilizável) ───────────────────────────────
+-- retorna o widget Frame; on_change(Color3) chamado ao mover
+local function make_color_picker(parent, label, init_color, on_change)
+    local V_MIN = 0.15
+    local hh,ss,vv = Color3.toHSV(init_color)
+    vv = math.max(vv, V_MIN)
 
-    local hit = mi("TextButton", {
-        Size=UDim2.new(1,-10,0,26), Position=UDim2.new(0,5,0,20),
-        BackgroundTransparency=1, Text="", AutoButtonColor=false, ZIndex=3,
-    }, row)
-    local dragging = false
-    local function apply(x)
-        local abs = track.AbsolutePosition; local sz = track.AbsoluteSize
-        local t_  = math.clamp((x - abs.X)/sz.X, 0, 1)
-        knob.Position = UDim2.new(t_,0,0.5,0)
-        on_change(t_)
-    end
-    hit.InputBegan:Connect(function(i)
-        if i.UserInputType==Enum.UserInputType.MouseButton1 then
-            dragging = true; apply(i.Position.X)
+    local container = mi("Frame",{Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,
+        BackgroundTransparency=1},parent)
+    mi("UIListLayout",{FillDirection=Enum.FillDirection.Vertical,
+        Padding=UDim.new(0,6),SortOrder=Enum.SortOrder.LayoutOrder},container)
+
+    -- linha de preview
+    local prev_row=mi("Frame",{Size=UDim2.new(1,0,0,30),
+        BackgroundColor3=Color3.fromRGB(20,20,20),BorderSizePixel=0},container)
+    mi("UICorner",{CornerRadius=UDim.new(0,6)},prev_row)
+    mi("TextLabel",{Size=UDim2.new(0.6,0,1,0),Position=UDim2.new(0,10,0,0),
+        BackgroundTransparency=1,Text=label,TextColor3=cfg.ui_text,
+        TextSize=12,Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left},prev_row)
+    local swatch=mi("Frame",{Size=UDim2.new(0,30,0,18),Position=UDim2.new(1,-40,0.5,-9),
+        BackgroundColor3=init_color,BorderSizePixel=0},prev_row)
+    mi("UICorner",{CornerRadius=UDim.new(0,4)},swatch)
+
+    local function seq2(c0,c1) return ColorSequence.new(c0,c1) end
+
+    -- gradient bar helper
+    local grad_widgets = {}
+    local function make_grad_bar(par, lbl2, init_t, seq, on_t)
+        local row=mi("Frame",{Size=UDim2.new(1,0,0,38),
+            BackgroundColor3=Color3.fromRGB(20,20,20),BorderSizePixel=0},par)
+        mi("UICorner",{CornerRadius=UDim.new(0,6)},row)
+        mi("TextLabel",{Size=UDim2.new(1,0,0,16),Position=UDim2.new(0,10,0,2),
+            BackgroundTransparency=1,Text=lbl2,TextColor3=cfg.ui_sub,
+            TextSize=10,Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left},row)
+        local track=mi("Frame",{Size=UDim2.new(1,-20,0,10),Position=UDim2.new(0,10,0,20),
+            BackgroundColor3=Color3.new(1,1,1),BorderSizePixel=0},row)
+        mi("UICorner",{CornerRadius=UDim.new(1,0)},track)
+        local grad=mi("UIGradient",{Color=seq},track)
+        local knob=mi("Frame",{Size=UDim2.new(0,14,0,14),AnchorPoint=Vector2.new(0.5,0.5),
+            Position=UDim2.new(init_t,0,0.5,0),BackgroundColor3=Color3.new(1,1,1),
+            BorderSizePixel=0,ZIndex=2},track)
+        mi("UICorner",{CornerRadius=UDim.new(1,0)},knob)
+        mi("UIStroke",{Color=Color3.new(0,0,0),Thickness=1.5},knob)
+        local hit=mi("TextButton",{Size=UDim2.new(1,0,1,8),Position=UDim2.new(0,0,-0.4,0),
+            BackgroundTransparency=1,Text="",AutoButtonColor=false,ZIndex=3},track)
+        local dragging=false
+        local function apply(x)
+            local abs=track.AbsolutePosition; local sz=track.AbsoluteSize
+            local t_=math.clamp((x-abs.X)/sz.X,0,1)
+            knob.Position=UDim2.new(t_,0,0.5,0); on_t(t_)
         end
-    end)
-    conn("cbe_"..label, UserInputService.InputEnded:Connect(function(i)
-        if i.UserInputType==Enum.UserInputType.MouseButton1 then dragging=false end
-    end))
-    conn("cbm_"..label, UserInputService.InputChanged:Connect(function(i)
-        if dragging and i.UserInputType==Enum.UserInputType.MouseMovement then apply(i.Position.X) end
-    end))
-    return {
-        set_seq = function(sq) grad.Color = sq end,
-        set_t   = function(t_) knob.Position = UDim2.new(math.clamp(t_,0,1),0,0.5,0) end,
+        hit.InputBegan:Connect(function(i)
+            if i.UserInputType==Enum.UserInputType.MouseButton1 then dragging=true;apply(i.Position.X) end
+        end)
+        local id=tostring(math.random(1e6))
+        conn("cbe_"..id,UserInputService.InputEnded:Connect(function(i)
+            if i.UserInputType==Enum.UserInputType.MouseButton1 then dragging=false end
+        end))
+        conn("cbm_"..id,UserInputService.InputChanged:Connect(function(i)
+            if dragging and i.UserInputType==Enum.UserInputType.MouseMovement then apply(i.Position.X) end
+        end))
+        return {set_seq=function(sq) grad.Color=sq end, set_t=function(t_) knob.Position=UDim2.new(math.clamp(t_,0,1),0,0.5,0) end}
+    end
+
+    local bar_h, bar_s, bar_v
+
+    local function refresh_bars()
+        bar_s.set_seq(seq2(Color3.fromHSV(hh,0,vv),Color3.fromHSV(hh,1,vv)))
+        bar_v.set_seq(seq2(Color3.fromHSV(hh,ss,V_MIN),Color3.fromHSV(hh,ss,1)))
+    end
+    local function push()
+        local c=Color3.fromHSV(hh,ss,vv)
+        swatch.BackgroundColor3=c
+        refresh_bars()
+        on_change(c)
+    end
+
+    local hue_pts={}
+    for k=0,6 do hue_pts[#hue_pts+1]=ColorSequenceKeypoint.new(k/6,Color3.fromHSV(k/6,1,1)) end
+
+    bar_h=make_grad_bar(container,"Matiz",hh,ColorSequence.new(hue_pts),
+        function(t_) hh=t_;push() end)
+    bar_s=make_grad_bar(container,"Saturação",ss,
+        seq2(Color3.fromHSV(hh,0,vv),Color3.fromHSV(hh,1,vv)),
+        function(t_) ss=t_;push() end)
+    bar_v=make_grad_bar(container,"Brilho",(vv-V_MIN)/(1-V_MIN),
+        seq2(Color3.fromHSV(hh,ss,V_MIN),Color3.fromHSV(hh,ss,1)),
+        function(t_) vv=V_MIN+(1-V_MIN)*t_;push() end)
+
+    -- presets
+    local presets={
+        Color3.fromRGB(220,30,30), Color3.fromRGB(235,120,30), Color3.fromRGB(60,190,90),
+        Color3.fromRGB(40,190,210),Color3.fromRGB(60,110,230), Color3.fromRGB(140,70,220),
+        Color3.fromRGB(230,70,160),Color3.fromRGB(255,255,255),
     }
+    local prow=mi("Frame",{Size=UDim2.new(1,0,0,36),BackgroundTransparency=1},container)
+    mi("UIListLayout",{FillDirection=Enum.FillDirection.Horizontal,
+        HorizontalAlignment=Enum.HorizontalAlignment.Left,
+        VerticalAlignment=Enum.VerticalAlignment.Center,
+        Padding=UDim.new(0,5),SortOrder=Enum.SortOrder.LayoutOrder},prow)
+    local function set_color(c)
+        hh,ss,vv=Color3.toHSV(c); vv=math.max(vv,V_MIN)
+        bar_h.set_t(hh); bar_s.set_t(ss); bar_v.set_t((vv-V_MIN)/(1-V_MIN)); push()
+    end
+    for i,c in ipairs(presets) do
+        local b=mi("TextButton",{LayoutOrder=i,Size=UDim2.new(0,28,0,28),
+            BackgroundColor3=c,BorderSizePixel=0,Text="",AutoButtonColor=false},prow)
+        mi("UICorner",{CornerRadius=UDim.new(0,5)},b)
+        mi("UIStroke",{Color=Color3.fromRGB(50,50,50),Thickness=1},b)
+        b.MouseButton1Click:Connect(function() set_color(c) end)
+    end
+
+    refresh_bars()
+    return container
 end
 
 -- ── PAGE: INÍCIO ──────────────────────────────────────────────
 do
-    local p = pages["Início"]
-    sec(p, "STATUS")
-    local function info_row(par, key, val)
-        local row = mi("Frame", {
-            Size=UDim2.new(1,0,0,30),
-            BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
-        }, par)
-        mi("UICorner", {CornerRadius=UDim.new(0,6)}, row)
-        mi("TextLabel", {
-            Size=UDim2.new(0.5,0,1,0), Position=UDim2.new(0,10,0,0),
-            BackgroundTransparency=1, Text=key, TextColor3=cfg.ui_sub,
-            TextSize=11, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
-        }, row)
-        mi("TextLabel", {
-            Size=UDim2.new(0.5,-10,1,0), Position=UDim2.new(0.5,0,0,0),
-            BackgroundTransparency=1, Text=val, TextColor3=cfg.ui_text,
-            TextSize=11, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right,
-        }, row)
+    local p=pages["Início"]
+    sec(p,"STATUS")
+    local function info_row(par,key,val)
+        local row=mi("Frame",{Size=UDim2.new(1,0,0,30),
+            BackgroundColor3=Color3.fromRGB(20,20,20),BorderSizePixel=0},par)
+        mi("UICorner",{CornerRadius=UDim.new(0,6)},row)
+        mi("TextLabel",{Size=UDim2.new(0.5,0,1,0),Position=UDim2.new(0,10,0,0),
+            BackgroundTransparency=1,Text=key,TextColor3=cfg.ui_sub,
+            TextSize=11,Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left},row)
+        mi("TextLabel",{Size=UDim2.new(0.5,-10,1,0),Position=UDim2.new(0.5,0,0,0),
+            BackgroundTransparency=1,Text=val,TextColor3=cfg.ui_text,
+            TextSize=11,Font=Enum.Font.GothamBold,TextXAlignment=Enum.TextXAlignment.Right},row)
     end
-    info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v8.1")
-    info_row(p, "PlaceId", tostring(game.PlaceId))
-    info_row(p, "Jogador", lp.Name)
-    info_row(p, "Abrir/Fechar", "RSHIFT")
-    sec(p, "QUICK TOGGLES")
-    make_toggle(p, "ESP",        false, function(v) cfg.esp_enabled=v end)
-    make_toggle(p, "Aimbot",     false, function(v) cfg.aim_enabled=v update_fov_circle() end)
-    make_toggle(p, "Team Check", false, function(v) cfg.teamcheck=v cfg.aim_teamcheck=v end)
+    info_row(p,"Executor","Solara")
+    info_row(p,"Versão GUI","v8.2")
+    info_row(p,"PlaceId",tostring(game.PlaceId))
+    info_row(p,"Jogador",lp.Name)
+    info_row(p,"Abrir/Fechar","RSHIFT")
+    sec(p,"QUICK TOGGLES")
+    make_toggle(p,"ESP",        false,function(v) cfg.esp_enabled=v end)
+    make_toggle(p,"Aimbot",     false,function(v) cfg.aim_enabled=v update_fov_circle() end)
+    make_toggle(p,"Team Check", false,function(v) cfg.teamcheck=v cfg.aim_teamcheck=v end)
 end
 
 -- ── PAGE: VISUAL ──────────────────────────────────────────────
 do
-    local p = pages["Visual"]
-    sec(p, "ESP")
-    make_toggle(p, "Ativar ESP",       false, function(v) cfg.esp_enabled=v end)
-    make_toggle(p, "Boxes",            false, function(v) cfg.esp_boxes=v end)
-    make_toggle(p, "Nomes",            false, function(v) cfg.esp_names=v end)
-    make_toggle(p, "Distância",        false, function(v) cfg.esp_dist=v end)
-    make_toggle(p, "Barra de HP",      false, function(v) cfg.esp_health=v end)
-    make_toggle(p, "Team Check (ESP)", false, function(v) cfg.teamcheck=v end)
-    make_slider(p, "Distância Máxima", 50, 1000, 500, "%d", function(v) cfg.esp_max_dist=v end)
-    sec(p, "CÂMERA")
-    make_slider(p, "Campo de Visão", 30, 120, 70, "%d°", function(v)
-        cfg.cam_fov=v; cam.FieldOfView=v
+    local p=pages["Visual"]
+    sec(p,"ESP")
+    make_toggle(p,"Ativar ESP",       false,function(v) cfg.esp_enabled=v end)
+    make_toggle(p,"Boxes",            false,function(v) cfg.esp_boxes=v end)
+    make_toggle(p,"Nomes",            false,function(v) cfg.esp_names=v end)
+    make_toggle(p,"Distância",        false,function(v) cfg.esp_dist=v end)
+    make_toggle(p,"Barra de HP",      false,function(v) cfg.esp_health=v end)
+    make_toggle(p,"Team Check (ESP)", false,function(v) cfg.teamcheck=v end)
+    make_slider(p,"Distância Máxima",50,1000,500,"%d",function(v) cfg.esp_max_dist=v end)
+
+    sec(p,"CHAMS")
+    make_toggle(p,"SelectionBox",false,function(v)
+        cfg.chams_sel=v
+        if not v then
+            for _,e in pairs(esp_pool) do if e.sel_box then e.sel_box.Visible=false end end
+        end
     end)
-    sec(p, "ILUMINAÇÃO")
-    make_btn(p, "Fullbright ON",  Color3.fromRGB(25,25,25), function()
-        local L = game:GetService("Lighting")
-        L.Brightness=2; L.ClockTime=14; L.FogEnd=1e5; L.GlobalShadows=false
+    make_toggle(p,"Highlight (fill)",false,function(v)
+        cfg.chams_hi=v
+        if not v then
+            for _,e in pairs(esp_pool) do if e.hi then e.hi.Enabled=false end end
+        end
     end)
-    make_btn(p, "Fullbright OFF", Color3.fromRGB(25,25,25), function()
-        local L = game:GetService("Lighting")
-        L.Brightness=1; L.ClockTime=14; L.FogEnd=1e5; L.GlobalShadows=true
+    make_slider(p,"Fill Transparência",0,100,60,"%d%%",function(v)
+        cfg.chams_fill_t=v/100
+        for _,e in pairs(esp_pool) do if e.hi then e.hi.FillTransparency=cfg.chams_fill_t end end
+    end)
+    -- color picker exclusivo para chams
+    make_color_picker(p,"Cor dos Chams",cfg.chams_color,function(c)
+        cfg.chams_color=c
+        for _,e in pairs(esp_pool) do
+            if e.sel_box then e.sel_box.Color3=c; e.sel_box.SurfaceColor3=c end
+            if e.hi      then e.hi.FillColor=c end
+        end
+    end)
+
+    sec(p,"CÂMERA")
+    make_slider(p,"Campo de Visão",30,120,70,"%d°",function(v) cfg.cam_fov=v; cam.FieldOfView=v end)
+
+    sec(p,"ILUMINAÇÃO")
+    make_btn(p,"Fullbright ON",Color3.fromRGB(25,25,25),function()
+        local L=game:GetService("Lighting")
+        L.Brightness=2;L.ClockTime=14;L.FogEnd=1e5;L.GlobalShadows=false
+    end)
+    make_btn(p,"Fullbright OFF",Color3.fromRGB(25,25,25),function()
+        local L=game:GetService("Lighting")
+        L.Brightness=1;L.ClockTime=14;L.FogEnd=1e5;L.GlobalShadows=true
     end)
 end
 
 -- ── PAGE: AIMBOT ──────────────────────────────────────────────
 do
-    local p = pages["Aimbot"]
-    sec(p, "AIMBOT")
-    make_toggle(p, "Ativar Aimbot", false, function(v) cfg.aim_enabled=v update_fov_circle() end)
-    make_toggle(p, "Team Check",    false, function(v) cfg.aim_teamcheck=v end)
-    make_toggle(p, "Prediction",    true,  function(v) cfg.aim_predict=v end)
-    make_slider(p, "FOV (px)",    20, 500, 120, "%d",   function(v) cfg.aim_fov=v update_fov_circle() end)
-    -- suavidade: 100 = instantâneo, 1 = muito suave. default 85
-    make_slider(p, "Suavidade %", 1, 100,  85, "%d%%",  function(v) cfg.aim_smooth=v/100 end)
-    -- curva de aceleração: 10=snap puro, 90=quase linear. default 60
-    make_slider(p, "Aceleração",  10, 90,  60, "%d",    function(v) cfg.aim_accel=v/100 end)
-    sec(p, "ALVO")
-    for _, part in ipairs({"Head","HumanoidRootPart","Torso"}) do
-        make_btn(p, "Alvo: "..part, Color3.fromRGB(25,25,25), function() cfg.aim_part=part end)
+    local p=pages["Aimbot"]
+    sec(p,"AIMBOT")
+    make_toggle(p,"Ativar Aimbot",false,function(v) cfg.aim_enabled=v update_fov_circle() end)
+    make_toggle(p,"Team Check",   false,function(v) cfg.aim_teamcheck=v end)
+    make_toggle(p,"Prediction",   true, function(v) cfg.aim_predict=v end)
+    make_slider(p,"FOV (px)",   20,500,120,"%d",  function(v) cfg.aim_fov=v update_fov_circle() end)
+    make_slider(p,"Suavidade %", 1,100, 85,"%d%%",function(v) cfg.aim_smooth=v/100 end)
+    make_slider(p,"Aceleração", 10, 90, 60,"%d",  function(v) cfg.aim_accel=v/100 end)
+    sec(p,"ALVO")
+    for _,part in ipairs({"Head","HumanoidRootPart","Torso"}) do
+        make_btn(p,"Alvo: "..part,Color3.fromRGB(25,25,25),function() cfg.aim_part=part end)
     end
-
-    sec(p, "BOTÃO DE ATIVAR")
-    -- label que mostra o botão atual
-    local key_lbl_row = mi("Frame", {
-        Size=UDim2.new(1,0,0,30),
-        BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
-    }, p)
-    mi("UICorner", {CornerRadius=UDim.new(0,6)}, key_lbl_row)
-    mi("TextLabel", {
-        Size=UDim2.new(0.5,0,1,0), Position=UDim2.new(0,10,0,0),
-        BackgroundTransparency=1, Text="Botão atual", TextColor3=cfg.ui_sub,
-        TextSize=11, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
-    }, key_lbl_row)
-    local key_cur_lbl = mi("TextLabel", {
-        Size=UDim2.new(0.5,-10,1,0), Position=UDim2.new(0.5,0,0,0),
-        BackgroundTransparency=1, Text="MB2 (direito)", TextColor3=cfg.ui_text,
-        TextSize=11, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right,
-    }, key_lbl_row)
-
-    local KEY_OPTIONS = {
-        { label="MB2 (direito)",   val=Enum.UserInputType.MouseButton2 },
-        { label="MB1 (esquerdo)",  val=Enum.UserInputType.MouseButton1 },
-        { label="MB3 (meio)",      val=Enum.UserInputType.MouseButton3 },
-        { label="E",               val=Enum.KeyCode.E,     is_key=true },
-        { label="Q",               val=Enum.KeyCode.Q,     is_key=true },
-        { label="Z",               val=Enum.KeyCode.Z,     is_key=true },
-        { label="X",               val=Enum.KeyCode.X,     is_key=true },
-        { label="CapsLock",        val=Enum.KeyCode.CapsLock, is_key=true },
-        { label="Alt esquerdo",    val=Enum.KeyCode.LeftAlt,  is_key=true },
+    sec(p,"BOTÃO DE ATIVAR")
+    local key_lbl_row=mi("Frame",{Size=UDim2.new(1,0,0,30),
+        BackgroundColor3=Color3.fromRGB(20,20,20),BorderSizePixel=0},p)
+    mi("UICorner",{CornerRadius=UDim.new(0,6)},key_lbl_row)
+    mi("TextLabel",{Size=UDim2.new(0.5,0,1,0),Position=UDim2.new(0,10,0,0),
+        BackgroundTransparency=1,Text="Botão atual",TextColor3=cfg.ui_sub,
+        TextSize=11,Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left},key_lbl_row)
+    local key_cur_lbl=mi("TextLabel",{Size=UDim2.new(0.5,-10,1,0),Position=UDim2.new(0.5,0,0,0),
+        BackgroundTransparency=1,Text="MB2 (direito)",TextColor3=cfg.ui_text,
+        TextSize=11,Font=Enum.Font.GothamBold,TextXAlignment=Enum.TextXAlignment.Right},key_lbl_row)
+    local KEY_OPTIONS={
+        {label="MB2 (direito)",  val=Enum.UserInputType.MouseButton2},
+        {label="MB1 (esquerdo)", val=Enum.UserInputType.MouseButton1},
+        {label="MB3 (meio)",     val=Enum.UserInputType.MouseButton3},
+        {label="E",              val=Enum.KeyCode.E,     is_key=true},
+        {label="Q",              val=Enum.KeyCode.Q,     is_key=true},
+        {label="Z",              val=Enum.KeyCode.Z,     is_key=true},
+        {label="X",              val=Enum.KeyCode.X,     is_key=true},
+        {label="CapsLock",       val=Enum.KeyCode.CapsLock,  is_key=true},
+        {label="Alt esquerdo",   val=Enum.KeyCode.LeftAlt,   is_key=true},
     }
-    local key_btns = {}
+    local key_btns={}
     local function select_key(opt)
-        cfg.aim_key    = opt.val
-        cfg.aim_is_key = opt.is_key or false
-        key_cur_lbl.Text = opt.label
-        for _, kb in ipairs(key_btns) do
-            local active = kb.opt == opt
-            tw(kb.btn, {
-                BackgroundColor3 = active and cfg.ui_accent or Color3.fromRGB(25,25,25),
-                BackgroundTransparency = active and 0.1 or 0,
-            }, 0.12)
+        cfg.aim_key=opt.val; cfg.aim_is_key=opt.is_key or false
+        key_cur_lbl.Text=opt.label
+        for _,kb in ipairs(key_btns) do
+            local active=kb.opt==opt
+            tw(kb.btn,{BackgroundColor3=active and cfg.ui_accent or Color3.fromRGB(25,25,25),
+                BackgroundTransparency=active and 0.1 or 0},0.12)
         end
     end
-    theme_fns[#theme_fns+1] = function()
-        for _, kb in ipairs(key_btns) do
-            if kb.opt.val == cfg.aim_key then
-                kb.btn.BackgroundColor3 = cfg.ui_accent
-            end
+    theme_fns[#theme_fns+1]=function()
+        for _,kb in ipairs(key_btns) do
+            if kb.opt.val==cfg.aim_key then kb.btn.BackgroundColor3=cfg.ui_accent end
         end
     end
-
-    local grid = mi("Frame", {
-        Size=UDim2.new(1,0,0,0), BackgroundTransparency=1,
-        AutomaticSize=Enum.AutomaticSize.Y,
-    }, p)
-    mi("UIGridLayout", {
-        CellSize=UDim2.new(0.5,-4,0,30),
-        CellPaddingV=UDim2.new(0,4), CellPaddingH=UDim2.new(0,4),
-        SortOrder=Enum.SortOrder.LayoutOrder,
-        HorizontalAlignment=Enum.HorizontalAlignment.Left,
-    }, grid)
-
-    for i, opt in ipairs(KEY_OPTIONS) do
-        local btn = mi("TextButton", {
-            LayoutOrder=i,
-            BackgroundColor3=Color3.fromRGB(25,25,25), BorderSizePixel=0,
-            Text=opt.label, TextColor3=cfg.ui_text,
-            TextSize=11, Font=Enum.Font.Gotham, AutoButtonColor=false,
-        }, grid)
-        mi("UICorner", {CornerRadius=UDim.new(0,6)}, btn)
-        local entry = {btn=btn, opt=opt}
-        key_btns[#key_btns+1] = entry
+    local grid=mi("Frame",{Size=UDim2.new(1,0,0,0),BackgroundTransparency=1,
+        AutomaticSize=Enum.AutomaticSize.Y},p)
+    mi("UIGridLayout",{CellSize=UDim2.new(0.5,-4,0,30),
+        CellPaddingV=UDim2.new(0,4),CellPaddingH=UDim2.new(0,4),
+        SortOrder=Enum.SortOrder.LayoutOrder,HorizontalAlignment=Enum.HorizontalAlignment.Left},grid)
+    for i,opt in ipairs(KEY_OPTIONS) do
+        local btn=mi("TextButton",{LayoutOrder=i,
+            BackgroundColor3=Color3.fromRGB(25,25,25),BorderSizePixel=0,
+            Text=opt.label,TextColor3=cfg.ui_text,TextSize=11,
+            Font=Enum.Font.Gotham,AutoButtonColor=false},grid)
+        mi("UICorner",{CornerRadius=UDim.new(0,6)},btn)
+        local entry={btn=btn,opt=opt}; key_btns[#key_btns+1]=entry
         btn.MouseButton1Click:Connect(function() select_key(opt) end)
         btn.MouseEnter:Connect(function()
-            if cfg.aim_key ~= opt.val then tw(btn,{BackgroundTransparency=0.4},0.1) end
+            if cfg.aim_key~=opt.val then tw(btn,{BackgroundTransparency=0.4},0.1) end
         end)
         btn.MouseLeave:Connect(function()
-            if cfg.aim_key ~= opt.val then tw(btn,{BackgroundTransparency=0},0.1) end
+            if cfg.aim_key~=opt.val then tw(btn,{BackgroundTransparency=0},0.1) end
         end)
     end
-    -- destaca o default (MB2)
     select_key(KEY_OPTIONS[1])
 end
 
 -- ── PAGE: FERRAMENTAS ─────────────────────────────────────────
 do
-    local p = pages["Ferramentas"]
-    sec(p, "PERFORMANCE")
-
-    local function perf_card(par, title_)
-        local card = mi("Frame", {
-            Size=UDim2.new(1,0,0,52),
-            BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
-        }, par)
-        mi("UICorner", {CornerRadius=UDim.new(0,6)}, card)
-        mi("TextLabel", {
-            Size=UDim2.new(1,0,0,22), Position=UDim2.new(0,10,0,4),
-            BackgroundTransparency=1, Text=title_, TextColor3=cfg.ui_sub,
-            TextSize=11, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
-        }, card)
-        return mi("TextLabel", {
-            Size=UDim2.new(1,-10,0,26), Position=UDim2.new(0,10,0,22),
-            BackgroundTransparency=1, Text="--", TextColor3=cfg.ui_text,
-            TextSize=20, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Left,
-        }, card)
+    local p=pages["Ferramentas"]
+    sec(p,"PERFORMANCE")
+    local function perf_card(par,title_)
+        local card=mi("Frame",{Size=UDim2.new(1,0,0,52),
+            BackgroundColor3=Color3.fromRGB(20,20,20),BorderSizePixel=0},par)
+        mi("UICorner",{CornerRadius=UDim.new(0,6)},card)
+        mi("TextLabel",{Size=UDim2.new(1,0,0,22),Position=UDim2.new(0,10,0,4),
+            BackgroundTransparency=1,Text=title_,TextColor3=cfg.ui_sub,
+            TextSize=11,Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left},card)
+        return mi("TextLabel",{Size=UDim2.new(1,-10,0,26),Position=UDim2.new(0,10,0,22),
+            BackgroundTransparency=1,Text="--",TextColor3=cfg.ui_text,
+            TextSize=20,Font=Enum.Font.GothamBold,TextXAlignment=Enum.TextXAlignment.Left},card)
     end
-
-    local fps_big  = perf_card(p, "FPS em tempo real")
-    local ping_big = perf_card(p, "Ping (ms)")
-
-    local cnt, last_t = 0, tick()
-    conn("fps_hb", RunService.Heartbeat:Connect(function()
-        cnt += 1
-        local now = tick()
-        if now - last_t >= 1 then
-            local fps_v  = math.floor(cnt / (now - last_t) + 0.5)
-            local ping_v = 0
-            pcall(function()
-                ping_v = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())
-            end)
-            fps_big.Text   = fps_v.." FPS"
-            ping_big.Text  = ping_v.." ms"
-            fps_lbl.Text   = "FPS: "..fps_v
-            ping_lbl.Text  = "PING: "..ping_v.."ms"
-            fps_big.TextColor3  = fps_v<30  and Color3.fromRGB(220,60,60)
-                                or fps_v<60  and Color3.fromRGB(220,180,50)
-                                or Color3.fromRGB(50,220,80)
-            ping_big.TextColor3 = ping_v>150 and Color3.fromRGB(220,60,60)
-                                or ping_v>80  and Color3.fromRGB(220,180,50)
-                                or Color3.fromRGB(50,220,80)
-            cnt=0; last_t=now
+    local fps_big=perf_card(p,"FPS em tempo real")
+    local ping_big=perf_card(p,"Ping (ms)")
+    local cnt,last_t=0,tick()
+    conn("fps_hb",RunService.Heartbeat:Connect(function()
+        cnt+=1
+        local now=tick()
+        if now-last_t>=1 then
+            local fps_v=math.floor(cnt/(now-last_t)+0.5)
+            local ping_v=0
+            pcall(function() ping_v=math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()) end)
+            fps_big.Text=fps_v.." FPS"; ping_big.Text=ping_v.." ms"
+            fps_lbl.Text="FPS: "..fps_v; ping_lbl.Text="PING: "..ping_v.."ms"
+            fps_big.TextColor3=fps_v<30 and Color3.fromRGB(220,60,60) or fps_v<60 and Color3.fromRGB(220,180,50) or Color3.fromRGB(50,220,80)
+            ping_big.TextColor3=ping_v>150 and Color3.fromRGB(220,60,60) or ping_v>80 and Color3.fromRGB(220,180,50) or Color3.fromRGB(50,220,80)
+            cnt=0;last_t=now
         end
     end))
-
-    sec(p, "MISC")
-    make_toggle(p, "No Clip", false, function(v)
+    sec(p,"MISC")
+    make_toggle(p,"No Clip",false,function(v)
         if v then
-            conn("noclip", RunService.Stepped:Connect(function()
-                local char = lp.Character
-                if not char then return end
-                for _, pt in ipairs(char:GetDescendants()) do
+            conn("noclip",RunService.Stepped:Connect(function()
+                local char=lp.Character; if not char then return end
+                for _,pt in ipairs(char:GetDescendants()) do
                     if pt:IsA("BasePart") then pt.CanCollide=false end
                 end
             end))
@@ -1094,199 +956,74 @@ do
         end
     end)
 
-    sec(p, "PERSONALIZAÇÃO")
-
-    local default_accent = Color3.fromRGB(180,20,20)
-    local V_MIN = 0.25
-    local hh, ss, vv = Color3.toHSV(cfg.ui_accent)
-    vv = math.max(vv, V_MIN)
-
-    local function hexstr(c)
-        return string.format("#%02X%02X%02X",
-            math.floor(c.R*255+0.5), math.floor(c.G*255+0.5), math.floor(c.B*255+0.5))
-    end
-
-    local prev = mi("Frame", {
-        Size=UDim2.new(1,0,0,34),
-        BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
-    }, p)
-    mi("UICorner", {CornerRadius=UDim.new(0,6)}, prev)
-    mi("TextLabel", {
-        Size=UDim2.new(0.5,0,1,0), Position=UDim2.new(0,10,0,0),
-        BackgroundTransparency=1, Text="Cor do painel", TextColor3=cfg.ui_text,
-        TextSize=12, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
-    }, prev)
-    local hex_lbl = mi("TextLabel", {
-        Size=UDim2.new(0,70,1,0), Position=UDim2.new(1,-120,0,0),
-        BackgroundTransparency=1, Text=hexstr(cfg.ui_accent), TextColor3=cfg.ui_sub,
-        TextSize=11, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Right,
-    }, prev)
-    local swatch = mi("Frame", {
-        Size=UDim2.new(0,30,0,18), Position=UDim2.new(1,-40,0.5,-9),
-        BackgroundColor3=cfg.ui_accent, BorderSizePixel=0,
-    }, prev)
-    mi("UICorner", {CornerRadius=UDim.new(0,4)}, swatch)
-    reg(swatch, "BackgroundColor3")
-    theme_fns[#theme_fns+1] = function() hex_lbl.Text = hexstr(cfg.ui_accent) end
-
-    local bar_h, bar_s, bar_v
-    local function seq2(c0, c1) return ColorSequence.new(c0, c1) end
-    local function refresh_bars()
-        bar_s.set_seq(seq2(Color3.fromHSV(hh,0,vv), Color3.fromHSV(hh,1,vv)))
-        bar_v.set_seq(seq2(Color3.fromHSV(hh,ss,V_MIN), Color3.fromHSV(hh,ss,1)))
-    end
-    local function push()
-        apply_accent(Color3.fromHSV(hh, ss, vv))
-        refresh_bars()
-        save_theme()
-    end
-
-    local hue_pts = {}
-    for k = 0, 6 do
-        hue_pts[#hue_pts+1] = ColorSequenceKeypoint.new(k/6, Color3.fromHSV(k/6, 1, 1))
-    end
-    bar_h = make_gradient_bar(p, "Matiz", hh, ColorSequence.new(hue_pts),
-        function(t_) hh = t_; push() end)
-    bar_s = make_gradient_bar(p, "Saturação", ss,
-        seq2(Color3.fromHSV(hh,0,vv), Color3.fromHSV(hh,1,vv)),
-        function(t_) ss = t_; push() end)
-    bar_v = make_gradient_bar(p, "Brilho", (vv-V_MIN)/(1-V_MIN),
-        seq2(Color3.fromHSV(hh,ss,V_MIN), Color3.fromHSV(hh,ss,1)),
-        function(t_) vv = V_MIN + (1-V_MIN)*t_; push() end)
-
-    local presets = {
-        Color3.fromRGB(180,20,20),   Color3.fromRGB(235,120,30), Color3.fromRGB(60,190,90),
-        Color3.fromRGB(40,190,210),  Color3.fromRGB(60,110,230), Color3.fromRGB(140,70,220),
-        Color3.fromRGB(230,70,160),
-    }
-    local prow = mi("Frame", {Size=UDim2.new(1,0,0,36), BackgroundTransparency=1}, p)
-    mi("UIListLayout", {
-        FillDirection=Enum.FillDirection.Horizontal,
-        HorizontalAlignment=Enum.HorizontalAlignment.Left,
-        VerticalAlignment=Enum.VerticalAlignment.Center,
-        Padding=UDim.new(0,6), SortOrder=Enum.SortOrder.LayoutOrder,
-    }, prow)
-    local function set_color(c)
-        hh, ss, vv = Color3.toHSV(c)
-        vv = math.max(vv, V_MIN)
-        bar_h.set_t(hh); bar_s.set_t(ss); bar_v.set_t((vv-V_MIN)/(1-V_MIN))
-        push()
-    end
-    for i, c in ipairs(presets) do
-        local b = mi("TextButton", {
-            LayoutOrder=i, Size=UDim2.new(0,30,0,30), BackgroundColor3=c,
-            BorderSizePixel=0, Text="", AutoButtonColor=false,
-        }, prow)
-        mi("UICorner", {CornerRadius=UDim.new(0,6)}, b)
-        mi("UIStroke", {Color=Color3.fromRGB(45,45,45), Thickness=1}, b)
-        b.MouseButton1Click:Connect(function() set_color(c) end)
-    end
-
-    make_btn(p, "Restaurar cor padrão", Color3.fromRGB(25,25,25), function()
-        set_color(default_accent)
+    sec(p,"COR DO PAINEL")
+    make_color_picker(p,"Cor de destaque",cfg.ui_accent,function(c)
+        apply_accent(c); save_theme()
     end)
-
-    refresh_bars()
 end
 
 -- ── PAGE: DESTRUCT ────────────────────────────────────────────
 do
-    local p = pages["Destruct"]
-    mi("Frame", {Size=UDim2.new(1,0,0,60), BackgroundTransparency=1}, p)
-    mi("TextLabel", {
-        Size=UDim2.new(1,0,0,36), BackgroundTransparency=1,
+    local p=pages["Destruct"]
+    mi("Frame",{Size=UDim2.new(1,0,0,60),BackgroundTransparency=1},p)
+    mi("TextLabel",{Size=UDim2.new(1,0,0,36),BackgroundTransparency=1,
         Text="Fecha a interface e limpa\ntodos os eventos e drawings.",
-        TextColor3=cfg.ui_sub, TextSize=11, Font=Enum.Font.Gotham,
-        TextXAlignment=Enum.TextXAlignment.Center,
-    }, p)
-    mi("Frame", {Size=UDim2.new(1,0,0,12), BackgroundTransparency=1}, p)
-
-    local dbtn = mi("TextButton", {
-        Size=UDim2.new(1,0,0,48), BackgroundColor3=cfg.ui_accent,
-        BackgroundTransparency=0.15, BorderSizePixel=0,
-        Text="⬛  DESTRUCT", TextColor3=Color3.new(1,1,1),
-        TextSize=15, Font=Enum.Font.GothamBold, AutoButtonColor=false,
-    }, p)
-    mi("UICorner", {CornerRadius=UDim.new(0,8)}, dbtn)
-    reg(dbtn, "BackgroundColor3")
-    reg(mi("UIStroke", {Color=cfg.ui_accent, Thickness=1}, dbtn), "Color")
-
-    local pu = true
-    conn("pulse", RunService.Heartbeat:Connect(function(dt)
-        local cur = dbtn.BackgroundTransparency
+        TextColor3=cfg.ui_sub,TextSize=11,Font=Enum.Font.Gotham,
+        TextXAlignment=Enum.TextXAlignment.Center},p)
+    mi("Frame",{Size=UDim2.new(1,0,0,12),BackgroundTransparency=1},p)
+    local dbtn=mi("TextButton",{Size=UDim2.new(1,0,0,48),BackgroundColor3=cfg.ui_accent,
+        BackgroundTransparency=0.15,BorderSizePixel=0,Text="⬛  DESTRUCT",
+        TextColor3=Color3.new(1,1,1),TextSize=15,Font=Enum.Font.GothamBold,AutoButtonColor=false},p)
+    mi("UICorner",{CornerRadius=UDim.new(0,8)},dbtn)
+    reg(dbtn,"BackgroundColor3")
+    reg(mi("UIStroke",{Color=cfg.ui_accent,Thickness=1},dbtn),"Color")
+    local pu=true
+    conn("pulse",RunService.Heartbeat:Connect(function(dt)
+        local cur=dbtn.BackgroundTransparency
         if pu then
-            dbtn.BackgroundTransparency = math.min(cur+dt*0.5, 0.5)
-            if dbtn.BackgroundTransparency >= 0.5 then pu=false end
+            dbtn.BackgroundTransparency=math.min(cur+dt*0.5,0.5)
+            if dbtn.BackgroundTransparency>=0.5 then pu=false end
         else
-            dbtn.BackgroundTransparency = math.max(cur-dt*0.5, 0.1)
-            if dbtn.BackgroundTransparency <= 0.1 then pu=true end
+            dbtn.BackgroundTransparency=math.max(cur-dt*0.5,0.1)
+            if dbtn.BackgroundTransparency<=0.1 then pu=true end
         end
     end))
     dbtn.MouseEnter:Connect(function()
-        tw(dbtn,{BackgroundColor3=cfg.ui_accent:Lerp(Color3.new(1,1,1), 0.25), BackgroundTransparency=0},0.15)
+        tw(dbtn,{BackgroundColor3=cfg.ui_accent:Lerp(Color3.new(1,1,1),0.25),BackgroundTransparency=0},0.15)
     end)
     dbtn.MouseLeave:Connect(function()
-        tw(dbtn,{BackgroundColor3=cfg.ui_accent, BackgroundTransparency=0.15},0.15)
+        tw(dbtn,{BackgroundColor3=cfg.ui_accent,BackgroundTransparency=0.15},0.15)
     end)
     dbtn.MouseButton1Click:Connect(function()
-        local bye_gui = Instance.new("ScreenGui")
-        bye_gui.Name = GUI_NAME.."_bye"
-        bye_gui.ResetOnSpawn = false
-        bye_gui.IgnoreGuiInset = true
-        bye_gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-        bye_gui.DisplayOrder = 9999
-        bye_gui.Parent = lp:WaitForChild("PlayerGui")
-
-        local bg = Instance.new("Frame")
-        bg.Size = UDim2.new(1,0,1,0)
-        bg.BackgroundColor3 = Color3.new(0,0,0)
-        bg.BackgroundTransparency = 1
-        bg.BorderSizePixel = 0
-        bg.Parent = bye_gui
-
-        local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(1,0,0,80)
-        lbl.Position = UDim2.new(0,0,0.5,-80)
-        lbl.BackgroundTransparency = 1
-        lbl.Text = "BYE BYE"
-        lbl.TextColor3 = cfg.ui_accent
-        lbl.TextTransparency = 1
-        lbl.TextSize = 72
-        lbl.Font = Enum.Font.GothamBold
-        lbl.TextXAlignment = Enum.TextXAlignment.Center
-        lbl.Parent = bg
-
-        local lbl2 = Instance.new("TextLabel")
-        lbl2.Size = UDim2.new(1,0,0,40)
-        lbl2.Position = UDim2.new(0,0,0.5,10)
-        lbl2.BackgroundTransparency = 1
-        lbl2.Text = lp.DisplayName
-        lbl2.TextColor3 = Color3.new(1,1,1)
-        lbl2.TextTransparency = 1
-        lbl2.TextSize = 28
-        lbl2.Font = Enum.Font.Gotham
-        lbl2.TextXAlignment = Enum.TextXAlignment.Center
-        lbl2.Parent = bg
-
-        local ts = game:GetService("TweenService")
-        local ease = TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-
-        ts:Create(bg,  TweenInfo.new(0.3), {BackgroundTransparency=0.4}):Play()
-        ts:Create(lbl, ease, {TextTransparency=0}):Play()
-        task.delay(0.15, function()
-            ts:Create(lbl2, ease, {TextTransparency=0.2}):Play()
-        end)
-
-        lbl.TextSize = 90
-        ts:Create(lbl, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
-            {TextSize=72}):Play()
-
-        task.delay(1.1, function()
-            ts:Create(bg,  TweenInfo.new(0.35), {BackgroundTransparency=1}):Play()
-            ts:Create(lbl, TweenInfo.new(0.35), {TextTransparency=1}):Play()
-            ts:Create(lbl2,TweenInfo.new(0.35), {TextTransparency=1}):Play()
-            task.delay(0.4, function()
-                pcall(function() bye_gui:Destroy() end)
+        local bye=Instance.new("ScreenGui")
+        bye.Name="tc_bye"; bye.ResetOnSpawn=false; bye.IgnoreGuiInset=true
+        bye.ZIndexBehavior=Enum.ZIndexBehavior.Sibling; bye.DisplayOrder=9999
+        bye.Parent=lp:WaitForChild("PlayerGui")
+        local bg=Instance.new("Frame"); bg.Size=UDim2.new(1,0,1,0)
+        bg.BackgroundColor3=Color3.new(0,0,0); bg.BackgroundTransparency=1
+        bg.BorderSizePixel=0; bg.Parent=bye
+        local lbl=Instance.new("TextLabel"); lbl.Size=UDim2.new(1,0,0,80)
+        lbl.Position=UDim2.new(0,0,0.5,-80); lbl.BackgroundTransparency=1
+        lbl.Text="BYE BYE"; lbl.TextColor3=cfg.ui_accent; lbl.TextTransparency=1
+        lbl.TextSize=72; lbl.Font=Enum.Font.GothamBold
+        lbl.TextXAlignment=Enum.TextXAlignment.Center; lbl.Parent=bg
+        local lbl2=Instance.new("TextLabel"); lbl2.Size=UDim2.new(1,0,0,40)
+        lbl2.Position=UDim2.new(0,0,0.5,10); lbl2.BackgroundTransparency=1
+        lbl2.Text=lp.DisplayName; lbl2.TextColor3=Color3.new(1,1,1); lbl2.TextTransparency=1
+        lbl2.TextSize=28; lbl2.Font=Enum.Font.Gotham
+        lbl2.TextXAlignment=Enum.TextXAlignment.Center; lbl2.Parent=bg
+        local ts=TweenService; local ease=TweenInfo.new(0.4,Enum.EasingStyle.Quad,Enum.EasingDirection.Out)
+        ts:Create(bg,TweenInfo.new(0.3),{BackgroundTransparency=0.4}):Play()
+        lbl.TextSize=90
+        ts:Create(lbl,TweenInfo.new(0.35,Enum.EasingStyle.Back,Enum.EasingDirection.Out),{TextSize=72}):Play()
+        ts:Create(lbl,ease,{TextTransparency=0}):Play()
+        task.delay(0.15,function() ts:Create(lbl2,ease,{TextTransparency=0.2}):Play() end)
+        task.delay(1.1,function()
+            ts:Create(bg,TweenInfo.new(0.35),{BackgroundTransparency=1}):Play()
+            ts:Create(lbl,TweenInfo.new(0.35),{TextTransparency=1}):Play()
+            ts:Create(lbl2,TweenInfo.new(0.35),{TextTransparency=1}):Play()
+            task.delay(0.4,function()
+                pcall(function() bye:Destroy() end)
                 getgenv().TC_DESTRUCT()
             end)
         end)
@@ -1294,394 +1031,255 @@ do
 end
 
 -- ── TAB SWITCHING ─────────────────────────────────────────────
-local current_tab = nil
-local tab_btns    = {}
-
+local current_tab=nil; local tab_btns={}
 local function switch_tab(name)
-    if current_tab == name then return end
+    if current_tab==name then return end
     if pages[current_tab] then pages[current_tab].Visible=false end
-    pages[name].Visible = true
-    current_tab = name
-    for tab, btn in pairs(tab_btns) do
-        local active = tab == name
-        tw(btn, {
-            BackgroundColor3=active and Color3.fromRGB(28,28,28) or Color3.fromRGB(14,14,14),
-            BackgroundTransparency=active and 0 or 1,
-        }, 0.15)
-        btn.TextColor3 = active and Color3.new(1,1,1)
-            or (tab=="Destruct" and cfg.ui_accent or cfg.ui_sub)
+    pages[name].Visible=true; current_tab=name
+    for tab,btn in pairs(tab_btns) do
+        local active=tab==name
+        tw(btn,{BackgroundColor3=active and Color3.fromRGB(28,28,28) or Color3.fromRGB(14,14,14),
+            BackgroundTransparency=active and 0 or 1},0.15)
+        btn.TextColor3=active and Color3.new(1,1,1) or (tab=="Destruct" and cfg.ui_accent or cfg.ui_sub)
     end
 end
-
-for i, name in ipairs(TABS) do
-    local is_d = name=="Destruct"
-    local btn  = mi("TextButton", {
-        LayoutOrder=i, Size=UDim2.new(1,-16,0,34),
-        BackgroundColor3=Color3.fromRGB(14,14,14), BackgroundTransparency=1,
-        BorderSizePixel=0, Text=name,
-        TextColor3=is_d and cfg.ui_accent or cfg.ui_sub,
-        TextSize=12, Font=Enum.Font.GothamBold, AutoButtonColor=false,
-    }, sidebar)
-    mi("UICorner", {CornerRadius=UDim.new(0,6)}, btn)
+for i,name in ipairs(TABS) do
+    local is_d=name=="Destruct"
+    local btn=mi("TextButton",{LayoutOrder=i,Size=UDim2.new(1,-16,0,34),
+        BackgroundColor3=Color3.fromRGB(14,14,14),BackgroundTransparency=1,
+        BorderSizePixel=0,Text=name,TextColor3=is_d and cfg.ui_accent or cfg.ui_sub,
+        TextSize=12,Font=Enum.Font.GothamBold,AutoButtonColor=false},sidebar)
+    mi("UICorner",{CornerRadius=UDim.new(0,6)},btn)
     btn.MouseEnter:Connect(function()
         if current_tab~=name then tw(btn,{TextColor3=cfg.ui_text},0.1) end
     end)
     btn.MouseLeave:Connect(function()
-        if current_tab~=name then
-            tw(btn,{TextColor3=is_d and cfg.ui_accent or cfg.ui_sub},0.1)
-        end
+        if current_tab~=name then tw(btn,{TextColor3=is_d and cfg.ui_accent or cfg.ui_sub},0.1) end
     end)
     btn.MouseButton1Click:Connect(function() switch_tab(name) end)
-    tab_btns[name] = btn
+    tab_btns[name]=btn
     if is_d then
-        theme_fns[#theme_fns+1] = function()
-            if current_tab ~= name then btn.TextColor3 = cfg.ui_accent end
+        theme_fns[#theme_fns+1]=function()
+            if current_tab~=name then btn.TextColor3=cfg.ui_accent end
         end
     end
 end
-
 switch_tab("Início")
 
--- ── TOGGLE DA GUI (RSHIFT) + CURSOR ───────────────────────────
-local OPEN_SIZE   = UDim2.new(0, 560, 0, 420)
-local gui_open    = true
-local gui_busy    = false
-local saved_pos   = main.Position
-local last_toggle = 0
+-- ── TOGGLE GUI (RSHIFT) + CURSOR ──────────────────────────────
+local OPEN_SIZE=UDim2.new(0,560,0,420)
+local gui_open=true; local gui_busy=false
+local saved_pos=main.Position; local last_toggle=0
 
-local modal = mi("TextButton", {
-    Size=UDim2.new(1,0,1,0), BackgroundTransparency=1, Text="",
-    AutoButtonColor=false, Modal=false, Visible=false, ZIndex=1,
-}, sg)
+local modal=mi("TextButton",{Size=UDim2.new(1,0,1,0),BackgroundTransparency=1,
+    Text="",AutoButtonColor=false,Modal=false,Visible=false,ZIndex=1},sg)
 
-local cur_gui = mi("ScreenGui", {
-    Name=GUI_NAME.."c",
-    ResetOnSpawn=false,
-    IgnoreGuiInset=true,
-    ZIndexBehavior=Enum.ZIndexBehavior.Sibling,
-    DisplayOrder=1000,
-}, lp:WaitForChild("PlayerGui"))
-local cur_root = mi("Frame", {
-    Size=UDim2.new(0,0,0,0), BackgroundTransparency=1,
-    BorderSizePixel=0, Visible=false,
-}, cur_gui)
+local cur_gui=mi("ScreenGui",{Name=GUI_NAME.."c",ResetOnSpawn=false,
+    IgnoreGuiInset=true,ZIndexBehavior=Enum.ZIndexBehavior.Sibling,DisplayOrder=1000},
+    lp:WaitForChild("PlayerGui"))
+local cur_root=mi("Frame",{Size=UDim2.new(0,0,0,0),BackgroundTransparency=1,
+    BorderSizePixel=0,Visible=false},cur_gui)
 
 do
-    local poly = {{0,0},{0,16},{3.5,12.5},{6.5,19},{9,18},{6,11.5},{11,11.5}}
-    local GW, GH = 13, 20
-
-    local function inside(x, y)
-        local c = false
-        local n = #poly
-        for i = 1, n do
-            local a, b = poly[i], poly[i % n + 1]
-            if (a[2] > y) ~= (b[2] > y) then
-                if x < (b[1]-a[1]) * (y-a[2]) / (b[2]-a[2]) + a[1] then c = not c end
+    local poly={{0,0},{0,16},{3.5,12.5},{6.5,19},{9,18},{6,11.5},{11,11.5}}
+    local GW,GH=13,20
+    local function inside(x,y)
+        local c=false; local n=#poly
+        for i=1,n do
+            local a,b=poly[i],poly[i%n+1]
+            if (a[2]>y)~=(b[2]>y) then
+                if x<(b[1]-a[1])*(y-a[2])/(b[2]-a[2])+a[1] then c=not c end
             end
         end
         return c
     end
-
-    local mask = {}
-    for y = 0, GH-1 do
-        mask[y] = {}
-        for x = 0, GW-1 do
-            local n = 0
-            for _, sx in ipairs({0.25, 0.75}) do
-                for _, sy in ipairs({0.25, 0.75}) do
-                    if inside(x + sx, y + sy) then n += 1 end
+    local mask={}
+    for y=0,GH-1 do mask[y]={}
+        for x=0,GW-1 do
+            local n=0
+            for _,sx in ipairs({0.25,0.75}) do
+                for _,sy in ipairs({0.25,0.75}) do
+                    if inside(x+sx,y+sy) then n+=1 end
                 end
             end
-            mask[y][x] = n >= 2
+            mask[y][x]=n>=2
         end
     end
-    mask[0][0] = true
-
-    local function m(x, y) return mask[y] ~= nil and mask[y][x] == true end
-    local function cell(x, y)
-        if m(x, y) then return 2 end
-        for dx = -1, 1 do
-            for dy = -1, 1 do
-                if m(x+dx, y+dy) then return 1 end
-            end
-        end
+    mask[0][0]=true
+    local function m(x,y) return mask[y]~=nil and mask[y][x]==true end
+    local function cell(x,y)
+        if m(x,y) then return 2 end
+        for dx=-1,1 do for dy=-1,1 do if m(x+dx,y+dy) then return 1 end end end
         return 0
     end
-
-    local FILL = Color3.new(0,0,0)
-    for y = -1, GH do
-        local x = -1
-        while x <= GW do
-            local kind = cell(x, y)
-            local x2 = x
-            while x2 + 1 <= GW and cell(x2 + 1, y) == kind do x2 += 1 end
-            if kind ~= 0 then
-                local f = mi("Frame", {
-                    Position=UDim2.fromOffset(x, y),
-                    Size=UDim2.fromOffset(x2 - x + 1, 1),
-                    BackgroundColor3 = (kind == 2) and FILL or cfg.ui_accent,
-                    BorderSizePixel=0, ZIndex=kind,
-                }, cur_root)
-                if kind == 1 then reg(f, "BackgroundColor3") end
+    local FILL=Color3.new(0,0,0)
+    for y=-1,GH do
+        local x=-1
+        while x<=GW do
+            local kind=cell(x,y); local x2=x
+            while x2+1<=GW and cell(x2+1,y)==kind do x2+=1 end
+            if kind~=0 then
+                local f=mi("Frame",{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(x2-x+1,1),
+                    BackgroundColor3=(kind==2) and FILL or cfg.ui_accent,
+                    BorderSizePixel=0,ZIndex=kind},cur_root)
+                if kind==1 then reg(f,"BackgroundColor3") end
             end
-            x = x2 + 1
+            x=x2+1
         end
     end
 end
 
 local function draw_cursor(show)
-    cur_root.Visible = show
+    cur_root.Visible=show
     if show then
-        local m = UserInputService:GetMouseLocation()
-        cur_root.Position = UDim2.fromOffset(m.X, m.Y)
+        local m2=UserInputService:GetMouseLocation()
+        cur_root.Position=UDim2.fromOffset(m2.X,m2.Y)
     end
 end
 
-local CAS       = game:GetService("ContextActionService")
-local SINK_NAME = "tc_sink_"..CONN_TAG
+local SINK_NAME="tc_sink_"..CONN_TAG
 local function sink_fn() return Enum.ContextActionResult.Sink end
-
-local cursor_held = false
-local prev_icon   = true
+local cursor_held=false; local prev_icon=true
 
 local function cursor_release()
     draw_cursor(false)
     if not cursor_held then return end
-    cursor_held   = false
-    modal.Modal   = false
-    modal.Visible = false
+    cursor_held=false; modal.Modal=false; modal.Visible=false
     pcall(function() CAS:UnbindAction(SINK_NAME) end)
-    UserInputService.MouseIconEnabled = prev_icon
+    UserInputService.MouseIconEnabled=prev_icon
 end
 
 local function cursor_hold()
     if not cursor_held then
-        cursor_held = true
-        prev_icon   = UserInputService.MouseIconEnabled
+        cursor_held=true; prev_icon=UserInputService.MouseIconEnabled
         pcall(function()
-            CAS:BindActionAtPriority(SINK_NAME, sink_fn, false, 9999,
+            CAS:BindActionAtPriority(SINK_NAME,sink_fn,false,9999,
                 Enum.UserInputType.MouseButton1,
                 Enum.UserInputType.MouseButton2,
                 Enum.UserInputType.MouseButton3)
         end)
     end
-    modal.Visible = true
-    modal.Modal   = true
-    UserInputService.MouseIconEnabled = false
-    UserInputService.MouseBehavior    = Enum.MouseBehavior.Default
+    modal.Visible=true; modal.Modal=true
+    UserInputService.MouseIconEnabled=false
+    UserInputService.MouseBehavior=Enum.MouseBehavior.Default
     draw_cursor(true)
 end
-
-cleanups[#cleanups+1] = function() cursor_release() end
+cleanups[#cleanups+1]=function() cursor_release() end
 
 local function set_gui(state)
-    if gui_busy or state == gui_open then return end
-    gui_busy = true
-    gui_open = state
-    task.delay(0.32, function() gui_busy = false end)
-
+    if gui_busy or state==gui_open then return end
+    gui_busy=true; gui_open=state
+    task.delay(0.32,function() gui_busy=false end)
     if state then
-        main.Visible = true
-        tw(main, {Size = OPEN_SIZE, Position = saved_pos},
-            0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+        main.Visible=true
+        tw(main,{Size=OPEN_SIZE,Position=saved_pos},0.3,Enum.EasingStyle.Back,Enum.EasingDirection.Out)
     else
-        cursor_release()
-        saved_pos = main.Position
-        local center = UDim2.new(
-            saved_pos.X.Scale, saved_pos.X.Offset + OPEN_SIZE.X.Offset / 2,
-            saved_pos.Y.Scale, saved_pos.Y.Offset + OPEN_SIZE.Y.Offset / 2
-        )
-        tw(main, {Size = UDim2.new(0, 0, 0, 0), Position = center},
-            0.25, Enum.EasingStyle.Back, Enum.EasingDirection.In)
-        task.delay(0.26, function()
-            if not gui_open then main.Visible = false end
-        end)
+        cursor_release(); saved_pos=main.Position
+        local center=UDim2.new(saved_pos.X.Scale,saved_pos.X.Offset+OPEN_SIZE.X.Offset/2,
+            saved_pos.Y.Scale,saved_pos.Y.Offset+OPEN_SIZE.Y.Offset/2)
+        tw(main,{Size=UDim2.new(0,0,0,0),Position=center},0.25,Enum.EasingStyle.Back,Enum.EasingDirection.In)
+        task.delay(0.26,function() if not gui_open then main.Visible=false end end)
     end
 end
 
 local function try_toggle()
     if UserInputService:GetFocusedTextBox() then return end
-    local now = os.clock()
-    if now - last_toggle < 0.35 then return end
-    last_toggle = now
-    set_gui(not gui_open)
+    local now=os.clock()
+    if now-last_toggle<0.35 then return end
+    last_toggle=now; set_gui(not gui_open)
 end
 
-conn("toggle_key", UserInputService.InputBegan:Connect(function(inp)
-    if inp.KeyCode == Enum.KeyCode.RightShift then try_toggle() end
+conn("toggle_key",UserInputService.InputBegan:Connect(function(inp)
+    if inp.KeyCode==Enum.KeyCode.RightShift then try_toggle() end
 end))
 
-local STEP_NAME = "tc_"..CONN_TAG
-local shift_was = false
-RunService:BindToRenderStep(STEP_NAME, Enum.RenderPriority.Last.Value + 1, function()
-    local down = UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
+local STEP_NAME="tc_"..CONN_TAG; local shift_was=false
+RunService:BindToRenderStep(STEP_NAME,Enum.RenderPriority.Last.Value+1,function()
+    local down=UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
     if down and not shift_was then try_toggle() end
-    shift_was = down
-
+    shift_was=down
     if gui_open and main.Visible then cursor_hold() else cursor_release() end
 end)
-conn("cursor_step", {Disconnect = function() RunService:UnbindFromRenderStep(STEP_NAME) end})
+conn("cursor_step",{Disconnect=function() RunService:UnbindFromRenderStep(STEP_NAME) end})
 
 -- ── MAIN LOOP ─────────────────────────────────────────────────
-local LOOP_NAME = "tc_loop_"..CONN_TAG
-RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, function()
-    -- ── AIMBOT ──────────────────────────────────────────────
-    -- verifica botão configurável: mouse button ou tecla
-    local aim_held = false
+local LOOP_NAME="tc_loop_"..CONN_TAG
+RunService:BindToRenderStep(LOOP_NAME,Enum.RenderPriority.Last.Value+2,function()
+    local aim_held=false
     if cfg.aim_enabled and not gui_open then
-        if cfg.aim_is_key then
-            aim_held = UserInputService:IsKeyDown(cfg.aim_key)
-        else
-            aim_held = UserInputService:IsMouseButtonPressed(cfg.aim_key)
-        end
+        aim_held=cfg.aim_is_key and UserInputService:IsKeyDown(cfg.aim_key)
+            or (not cfg.aim_is_key and UserInputService:IsMouseButtonPressed(cfg.aim_key))
     end
-
     if aim_held then
-
-        local _, sp = get_aim_target()
+        local _,sp=get_aim_target()
         if sp then
-            local vp     = cam.ViewportSize
-            local center = Vector2.new(vp.X/2, vp.Y/2)
-            local now    = tick()
-            local dt     = math.clamp(now - aim_last_t, 0.001, 0.05)
-            aim_last_t   = now
-
-            -- prediction: estima posição do alvo meio frame à frente
-            local predicted = sp
+            local vp=cam.ViewportSize
+            local center=Vector2.new(vp.X/2,vp.Y/2)
+            local now=tick(); local dt=math.clamp(now-aim_last_t,0.001,0.05)
+            aim_last_t=now
+            local predicted=sp
             if cfg.aim_predict and aim_last_sp then
-                local vel   = (sp - aim_last_sp) / dt   -- px/s na tela
-                predicted   = sp + vel * dt * 0.5
+                local vel=(sp-aim_last_sp)/dt
+                predicted=sp+vel*dt*0.5
             end
-            aim_last_sp = sp
-
-            local delta = predicted - center
-            local dist  = delta.Magnitude
-
-            if dist > 0.5 then
-                -- curva de aceleração: longe do centro = pulo maior; perto = suave
-                -- expoente cfg.aim_accel: 0.3=snap puro, 0.9=quase linear
-                local t_norm = math.clamp(dist / cfg.aim_fov, 0, 1)
-                local accel  = t_norm ^ cfg.aim_accel
-
-                local step = delta.Unit * (dist * cfg.aim_smooth * accel)
-
-                -- clamp anti-overshooting: nunca passa do alvo
-                if step.Magnitude > dist then
-                    step = delta   -- teletransporta direto se já está na última px
-                end
-
-                if mousemoverel then
-                    mousemoverel(step.X, step.Y)
-                end
+            aim_last_sp=sp
+            local delta=predicted-center; local dist=delta.Magnitude
+            if dist>0.5 then
+                local t_norm=math.clamp(dist/cfg.aim_fov,0,1)
+                local accel=t_norm^cfg.aim_accel
+                local step=delta.Unit*(dist*cfg.aim_smooth*accel)
+                if step.Magnitude>dist then step=delta end
+                if mousemoverel then mousemoverel(step.X,step.Y) end
             end
-        else
-            aim_last_sp = nil
-            aim_last_t  = tick()
-        end
-    else
-        -- reseta prediction quando solta o botão ou aim desligado
-        aim_last_sp = nil
-        aim_last_t  = tick()
-    end
-
+        else aim_last_sp=nil; aim_last_t=tick() end
+    else aim_last_sp=nil; aim_last_t=tick() end
     update_esp()
     update_fov_circle()
 end)
-conn("main_loop", {Disconnect = function() RunService:UnbindFromRenderStep(LOOP_NAME) end})
+conn("main_loop",{Disconnect=function() RunService:UnbindFromRenderStep(LOOP_NAME) end})
 
--- ── WELCOME SCREEN ───────────────────────────────────────────
+-- ── WELCOME ───────────────────────────────────────────────────
 do
-    local wg = Instance.new("ScreenGui")
-    wg.Name            = GUI_NAME.."_wc"
-    wg.ResetOnSpawn    = false
-    wg.IgnoreGuiInset  = true
-    wg.ZIndexBehavior  = Enum.ZIndexBehavior.Sibling
-    wg.DisplayOrder    = 9999
-    wg.Parent          = lp:WaitForChild("PlayerGui")
-    guis[#guis+1]      = wg
-
-    local bg = Instance.new("Frame")
-    bg.Size                 = UDim2.new(1,0,1,0)
-    bg.BackgroundColor3     = Color3.new(0,0,0)
-    bg.BackgroundTransparency = 1
-    bg.BorderSizePixel      = 0
-    bg.Parent               = wg
-
-    -- "WELCOME"
-    local wl = Instance.new("TextLabel")
-    wl.Size               = UDim2.new(1,0,0,70)
-    wl.Position           = UDim2.new(0,0,0.5,-85)
-    wl.BackgroundTransparency = 1
-    wl.Text               = "WELCOME"
-    wl.TextColor3         = cfg.ui_accent
-    wl.TextTransparency   = 1
-    wl.TextSize           = 64
-    wl.Font               = Enum.Font.GothamBold
-    wl.TextXAlignment     = Enum.TextXAlignment.Center
-    wl.Parent             = bg
-
-    -- nome do jogador
-    local nl = Instance.new("TextLabel")
-    nl.Size               = UDim2.new(1,0,0,40)
-    nl.Position           = UDim2.new(0,0,0.5,0)
-    nl.BackgroundTransparency = 1
-    nl.Text               = lp.DisplayName
-    nl.TextColor3         = Color3.new(1,1,1)
-    nl.TextTransparency   = 1
-    nl.TextSize           = 32
-    nl.Font               = Enum.Font.Gotham
-    nl.TextXAlignment     = Enum.TextXAlignment.Center
-    nl.Parent             = bg
-
-    -- linha decorativa sob o nome
-    local line = Instance.new("Frame")
-    line.Size                 = UDim2.new(0,0,0,2)
-    line.Position             = UDim2.new(0.5,0,0.5,46)
-    line.AnchorPoint          = Vector2.new(0.5,0)
-    line.BackgroundColor3     = cfg.ui_accent
-    line.BorderSizePixel      = 0
-    line.BackgroundTransparency = 0
-    line.Parent               = bg
-
-    local ts   = TweenService
-    local ease = TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-
-    -- fade in fundo
-    ts:Create(bg, TweenInfo.new(0.3), {BackgroundTransparency=0.45}):Play()
-
-    -- bounce no título
-    wl.TextSize = 80
-    ts:Create(wl, ease, {TextTransparency=0, TextSize=64}):Play()
-
-    -- nome aparece um pouco depois
-    task.delay(0.18, function()
-        ts:Create(nl, ease, {TextTransparency=0.1}):Play()
-    end)
-
-    -- linha expande
-    task.delay(0.3, function()
-        ts:Create(line, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+    local wg=Instance.new("ScreenGui")
+    wg.Name=GUI_NAME.."_wc"; wg.ResetOnSpawn=false; wg.IgnoreGuiInset=true
+    wg.ZIndexBehavior=Enum.ZIndexBehavior.Sibling; wg.DisplayOrder=9999
+    wg.Parent=lp:WaitForChild("PlayerGui"); guis[#guis+1]=wg
+    local bg=Instance.new("Frame"); bg.Size=UDim2.new(1,0,1,0)
+    bg.BackgroundColor3=Color3.new(0,0,0); bg.BackgroundTransparency=1
+    bg.BorderSizePixel=0; bg.Parent=wg
+    local wl=Instance.new("TextLabel"); wl.Size=UDim2.new(1,0,0,70)
+    wl.Position=UDim2.new(0,0,0.5,-85); wl.BackgroundTransparency=1
+    wl.Text="WELCOME"; wl.TextColor3=cfg.ui_accent; wl.TextTransparency=1
+    wl.TextSize=64; wl.Font=Enum.Font.GothamBold
+    wl.TextXAlignment=Enum.TextXAlignment.Center; wl.Parent=bg
+    local nl=Instance.new("TextLabel"); nl.Size=UDim2.new(1,0,0,40)
+    nl.Position=UDim2.new(0,0,0.5,0); nl.BackgroundTransparency=1
+    nl.Text=lp.DisplayName; nl.TextColor3=Color3.new(1,1,1); nl.TextTransparency=1
+    nl.TextSize=32; nl.Font=Enum.Font.Gotham
+    nl.TextXAlignment=Enum.TextXAlignment.Center; nl.Parent=bg
+    local line=Instance.new("Frame"); line.Size=UDim2.new(0,0,0,2)
+    line.Position=UDim2.new(0.5,0,0.5,46); line.AnchorPoint=Vector2.new(0.5,0)
+    line.BackgroundColor3=cfg.ui_accent; line.BorderSizePixel=0; line.Parent=bg
+    local ts=TweenService; local ease=TweenInfo.new(0.45,Enum.EasingStyle.Quad,Enum.EasingDirection.Out)
+    ts:Create(bg,TweenInfo.new(0.3),{BackgroundTransparency=0.45}):Play()
+    wl.TextSize=80; ts:Create(wl,ease,{TextTransparency=0,TextSize=64}):Play()
+    task.delay(0.18,function() ts:Create(nl,ease,{TextTransparency=0.1}):Play() end)
+    task.delay(0.3,function()
+        ts:Create(line,TweenInfo.new(0.4,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),
             {Size=UDim2.new(0,220,0,2)}):Play()
     end)
-
-    -- hold 1.2s, então fade out e abre o painel
-    task.delay(1.5, function()
-        ts:Create(bg,   TweenInfo.new(0.35), {BackgroundTransparency=1}):Play()
-        ts:Create(wl,   TweenInfo.new(0.35), {TextTransparency=1}):Play()
-        ts:Create(nl,   TweenInfo.new(0.35), {TextTransparency=1}):Play()
-        ts:Create(line, TweenInfo.new(0.25), {BackgroundTransparency=1}):Play()
-        task.delay(0.38, function()
-            pcall(function() wg:Destroy() end)
-        end)
+    task.delay(1.5,function()
+        ts:Create(bg,TweenInfo.new(0.35),{BackgroundTransparency=1}):Play()
+        ts:Create(wl,TweenInfo.new(0.35),{TextTransparency=1}):Play()
+        ts:Create(nl,TweenInfo.new(0.35),{TextTransparency=1}):Play()
+        ts:Create(line,TweenInfo.new(0.25),{BackgroundTransparency=1}):Play()
+        task.delay(0.38,function() pcall(function() wg:Destroy() end) end)
     end)
 end
 
--- ── ABERTURA ANIMADA ──────────────────────────────────────────
-main.Size     = UDim2.new(0,0,0,0)
-main.Position = UDim2.new(0.5,0,0.5,0)
--- abre logo depois do welcome
-task.delay(1.5, function()
-    tw(main,
-        {Size=UDim2.new(0,560,0,420), Position=UDim2.new(0.5,-280,0.5,-210)},
-        0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+-- ── ABERTURA ──────────────────────────────────────────────────
+main.Size=UDim2.new(0,0,0,0); main.Position=UDim2.new(0.5,0,0.5,0)
+task.delay(1.5,function()
+    tw(main,{Size=UDim2.new(0,560,0,420),Position=UDim2.new(0.5,-280,0.5,-210)},
+        0.3,Enum.EasingStyle.Back,Enum.EasingDirection.Out)
 end)
