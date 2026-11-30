@@ -1,6 +1,7 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v8.2
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v8.2.1
 -- v8.2: ESP/box/healthbar universal — cobertura máxima com fallback em cascata
 -- v8.2: Chams (Highlight) — aba Chams: fill/outline RGB, transparência, rainbow, team check
+-- v8.2.1: fix chams_maintain — highlight volta após respawn (adornee.Parent check)
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -72,12 +73,12 @@ local cfg = {
     teamcheck     = false,
     aim_enabled   = false,
     aim_fov       = 120,
-    aim_smooth    = 0.85,   -- v7.9: default mais agressivo (era 0.18)
-    aim_predict   = true,   -- v7.9: compensação de velocidade do alvo
-    aim_accel     = 0.6,    -- v7.9: expoente da curva (0.3=snap puro, 0.9=linear)
+    aim_smooth    = 0.85,
+    aim_predict   = true,
+    aim_accel     = 0.6,
     aim_part      = "Head",
     aim_teamcheck = false,
-    aim_key       = Enum.UserInputType.MouseButton2,  -- v8.0: botão configurável
+    aim_key       = Enum.UserInputType.MouseButton2,
     cam_fov       = 70,
     -- v8.2: Chams
     chams_enabled      = false,
@@ -87,7 +88,7 @@ local cfg = {
     chams_fill_t       = 0.5,
     chams_outline_t    = 0,
     chams_rainbow      = false,
-    chams_rb_speed     = 0.25,   -- ciclos por segundo
+    chams_rb_speed     = 0.25,
     chams_team_check   = false,
     chams_enemies_only = false,
 }
@@ -135,8 +136,6 @@ local function save_theme()
 end
 
 -- ── ESP UNIVERSAL ─────────────────────────────────────────────
--- cobertura máxima com fallback em cascata para qualquer jogo roblox
-
 local esp_pool = {}
 
 local function w2s(pos)
@@ -155,9 +154,7 @@ local function new_draw(t, props)
 end
 
 -- ── BOUNDING BOX UNIVERSAL ────────────────────────────────────
--- tenta 3 métodos em cascata; sempre retorna top_world, bot_world, anchor_world
 local function get_char_bounds(char)
-    -- método 1: GetBoundingBox() — funciona em qualquer char com BaseParts
     local ok, cf, sz = pcall(function() return char:GetBoundingBox() end)
     if ok and cf and sz and sz.Magnitude > 0.1 then
         local half = sz.Y / 2
@@ -166,7 +163,6 @@ local function get_char_bounds(char)
                cf.Position
     end
 
-    -- método 2: HumanoidRootPart com offset estimado por Humanoid
     local root = get_root(char)
     local hum  = get_hum(char)
     if root then
@@ -178,7 +174,6 @@ local function get_char_bounds(char)
                root.Position
     end
 
-    -- método 3: varrer todas as BaseParts e calcular AABB manual
     local min_y, max_y = math.huge, -math.huge
     local sum, cnt = Vector3.zero, 0
     for _, p in ipairs(char:GetDescendants()) do
@@ -201,29 +196,22 @@ local function get_char_bounds(char)
 end
 
 -- ── HEALTH UNIVERSAL ──────────────────────────────────────────
--- retorna ratio 0-1; nil = desconhecido (mostra barra cinza)
--- nomes comuns de atributo de HP em jogos customizados
 local HP_ATTR_NAMES  = {"Health","HP","Vida","hp","vida","health","hp_atual","currenthp","Hp"}
 local HP_VALUE_NAMES = {"Health","HP","Vida","hp","vida","health","CurrentHealth","MaxHealth",
                         "Hp","HpValue","HealthValue","hp_value","hp_atual"}
 
-local hp_cache = {}   -- [pl] = { ratio, method }
+local hp_cache = {}
 
 local function resolve_hp(pl, char, hum)
-    -- método 1: Humanoid padrão (cobre a maioria dos jogos)
     if hum and hum.MaxHealth and hum.MaxHealth > 0 then
         local r = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
-        -- se MaxHealth é 100 e Health é 100 pode ser que o jogo não usa Humanoid pra HP —
-        -- ainda assim retorna, é o melhor que temos
         hp_cache[pl] = {r=r, m=1}
         return r
     end
 
-    -- método 2: Attribute no char (jogos modernos usam :SetAttribute)
     for _, name in ipairs(HP_ATTR_NAMES) do
         local cur = pcall(function() return char:GetAttribute(name) end) and char:GetAttribute(name)
         if type(cur) == "number" and cur >= 0 then
-            -- tenta achar MaxHP como atributo também
             local max_v = 100
             for _, mn in ipairs({"MaxHealth","MaxHP","MaxHp","max_hp","maxhealth","MaxVida"}) do
                 local mv = pcall(function() return char:GetAttribute(mn) end) and char:GetAttribute(mn)
@@ -235,12 +223,10 @@ local function resolve_hp(pl, char, hum)
         end
     end
 
-    -- método 3: varrer descendentes por IntValue/NumberValue com nome conhecido
     for _, name in ipairs(HP_VALUE_NAMES) do
-        local v = char:FindFirstChild(name, true)   -- recursive
+        local v = char:FindFirstChild(name, true)
         if v and (v:IsA("IntValue") or v:IsA("NumberValue")) then
             local cur = v.Value
-            -- tenta par MaxHealth no mesmo pai
             local max_v = 100
             local par = v.Parent
             if par then
@@ -257,7 +243,6 @@ local function resolve_hp(pl, char, hum)
         end
     end
 
-    -- método 4: Arsenal-style DamageScr com SpawnedTick reset
     local dmg_scr = char:FindFirstChild("DamageScr")
     local dmg_val = dmg_scr and dmg_scr:FindFirstChild("Damage")
     if dmg_val and (dmg_val:IsA("IntValue") or dmg_val:IsA("NumberValue")) then
@@ -272,20 +257,16 @@ local function resolve_hp(pl, char, hum)
         return r
     end
 
-    -- nenhum método funcionou — retorna nil (barra cinza)
     hp_cache[pl] = {r=nil, m=0}
     return nil
 end
 
 -- ── CHAR ALIVE CHECK UNIVERSAL ───────────────────────────────
--- verifica se o personagem está vivo sem depender só de Humanoid
 local function char_is_alive(char, hum)
     if not char then return false end
-    -- tem Humanoid? usa ela
     if hum then
         return hum.Health > 0
     end
-    -- sem Humanoid: checa se tem pelo menos uma BasePart (pode ser NPC customizado)
     for _, p in ipairs(char:GetChildren()) do
         if p:IsA("BasePart") then return true end
     end
@@ -293,22 +274,18 @@ local function char_is_alive(char, hum)
 end
 
 -- ── AIMBOT: anchor point universal ───────────────────────────
--- retorna a posição de mira ideal pra qualquer char
 local AIM_FALLBACK_PARTS = {
     "Head","HumanoidRootPart","Torso","UpperTorso","LowerTorso",
     "Neck","Spine","Chest","hrp","root","body"
 }
 local function get_aim_pos(char, prefer)
     if not char then return nil end
-    -- parte preferida primeiro
     local p = char:FindFirstChild(prefer)
     if p and p:IsA("BasePart") then return p.Position end
-    -- fallback por nome comum
     for _, name in ipairs(AIM_FALLBACK_PARTS) do
         local fp = char:FindFirstChild(name)
         if fp and fp:IsA("BasePart") then return fp.Position end
     end
-    -- fallback total: centroide de todas as BaseParts
     local sum, cnt = Vector3.zero, 0
     for _, bp in ipairs(char:GetDescendants()) do
         if bp:IsA("BasePart") then sum = sum + bp.Position; cnt += 1 end
@@ -373,21 +350,18 @@ local function update_esp()
 
         local hum = get_hum(char)
 
-        -- verifica vida de forma universal
         if not char_is_alive(char, hum) then
             if esp_pool[pl] then esp_hide(esp_pool[pl]) end
             hp_cache[pl] = nil
             continue
         end
 
-        -- posição de referência para distância (anchor point universal)
         local anchor_pos
         do
             local root = get_root(char)
             if root then
                 anchor_pos = root.Position
             else
-                -- sem HumanoidRootPart: centroide
                 local sum, cnt = Vector3.zero, 0
                 for _, bp in ipairs(char:GetDescendants()) do
                     if bp:IsA("BasePart") then sum = sum + bp.Position; cnt += 1 end
@@ -407,7 +381,6 @@ local function update_esp()
             continue
         end
 
-        -- bounding box universal
         local top_w, bot_w = get_char_bounds(char)
         if not top_w or not bot_w then
             if esp_pool[pl] then esp_hide(esp_pool[pl]) end
@@ -420,12 +393,11 @@ local function update_esp()
         if not tsp or not bsp then esp_hide(e); continue end
 
         local bh = math.abs(bsp.Y - tsp.Y)
-        if bh < 2 then esp_hide(e); continue end   -- fora de tela / muito distante
+        if bh < 2 then esp_hide(e); continue end
         local bw = bh * 0.55
         local bx = (tsp.X + bsp.X) / 2 - bw / 2
         local by = math.min(tsp.Y, bsp.Y)
 
-        -- box
         if cfg.esp_boxes then
             e.box.Position = Vector2.new(bx, by)
             e.box.Size     = Vector2.new(bw, bh)
@@ -433,21 +405,18 @@ local function update_esp()
             e.box.Visible  = true
         else e.box.Visible = false end
 
-        -- nome
         if cfg.esp_names then
             e.name_lbl.Position = Vector2.new(bx + bw/2, by - 16)
             e.name_lbl.Text     = pl.DisplayName
             e.name_lbl.Visible  = true
         else e.name_lbl.Visible = false end
 
-        -- distância
         if cfg.esp_dist then
             e.dist_lbl.Position = Vector2.new(bx + bw/2, by + bh + 2)
             e.dist_lbl.Text     = string.format("%.0fm", dist)
             e.dist_lbl.Visible  = true
         else e.dist_lbl.Visible = false end
 
-        -- health bar universal
         if cfg.esp_health then
             local r   = resolve_hp(pl, char, hum)
             local bx_ = bx - 7
@@ -457,7 +426,6 @@ local function update_esp()
             e.hp_bg.Visible  = true
 
             if r ~= nil then
-                -- ratio conhecido — cor verde→vermelho
                 local bh_ = math.max(bh * r, 1)
                 e.hp_bar.Position = Vector2.new(bx_, by + bh - bh_)
                 e.hp_bar.Size     = Vector2.new(4, bh_)
@@ -466,7 +434,6 @@ local function update_esp()
                     math.floor(220 * r              + 0.5),
                     50)
             else
-                -- HP desconhecido — barra cinza cheia (vivo mas sem dado)
                 e.hp_bar.Position = Vector2.new(bx_, by)
                 e.hp_bar.Size     = Vector2.new(4, bh)
                 e.hp_bar.Color    = Color3.fromRGB(130, 130, 130)
@@ -494,8 +461,8 @@ local function update_fov_circle()
 end
 
 -- ── AIM STATE ─────────────────────────────────────────────────
-local aim_last_sp = nil   -- última screen pos do target (para prediction)
-local aim_last_t  = 0     -- tick do último frame com target válido
+local aim_last_sp = nil
+local aim_last_t  = 0
 
 local function get_aim_target()
     local vp      = cam.ViewportSize
@@ -508,9 +475,7 @@ local function get_aim_target()
         local char = pl.Character
         if not char then continue end
         local hum = get_hum(char)
-        -- verifica vida de forma universal (mesmo critério do ESP)
         if not char_is_alive(char, hum) then continue end
-        -- posição de mira universal: parte preferida com fallback em cascata
         local aim_pos = get_aim_pos(char, cfg.aim_part)
         if not aim_pos then continue end
         local sp = w2s(aim_pos)
@@ -524,17 +489,14 @@ local function get_aim_target()
 end
 
 -- ── CHAMS (Highlight) ─────────────────────────────────────────
--- Orientado a eventos: com o Chams desligado NADA roda (sem conexões, sem loops).
--- Ligado: 1 loop leve a cada 0,5s (morte + limite de highlights) e, só com
--- Rainbow ligado, 1 Heartbeat limitado a 30 Hz.
-local MAX_HIGHLIGHTS = 31   -- limite do Roblox: acima disso o motor não desenha
+local MAX_HIGHLIGHTS = 31
 
 local Chams = {
     on      = false,
-    hl      = {},   -- [Player] = Highlight
-    ally    = {},   -- [Player] = true se o último estilo aplicado foi o de aliado
-    pconns  = {},   -- [Player] = { conexões do jogador }
-    gconns  = {},   -- conexões globais (PlayerAdded / PlayerRemoving / Team)
+    hl      = {},
+    ally    = {},
+    pconns  = {},
+    gconns  = {},
     folder  = nil,
     rb_conn = nil,
     loop_id = 0,
@@ -550,7 +512,7 @@ local function chams_folder()
         pcall(function() f.Parent = lp:FindFirstChildOfClass("PlayerGui") end)
     end
     Chams.folder = f
-    guis[#guis+1] = f          -- o destruct também limpa por aqui
+    guis[#guis+1] = f
     return f
 end
 
@@ -565,7 +527,7 @@ local function chams_style(pl, h)
     if ally then
         h.FillColor    = cfg.chams_ally
         h.OutlineColor = cfg.chams_ally
-    elseif not cfg.chams_rainbow then      -- com Rainbow quem pinta é o Heartbeat
+    elseif not cfg.chams_rainbow then
         h.FillColor    = cfg.chams_fill
         h.OutlineColor = cfg.chams_outline
     end
@@ -601,22 +563,31 @@ local function chams_refresh_all()
     for _, pl in ipairs(Players:GetPlayers()) do chams_apply(pl) end
 end
 
--- morte + limite de 31 highlights (só ordena se passar do limite)
+-- ── v8.2.1 FIX: chams_maintain ───────────────────────────────
+-- Antes: setava h.Enabled=false na morte e nunca voltava atrás.
+-- Agora: desliga quando morto OU adornee saiu da workspace;
+--        o CharacterAdded já chama chams_apply que força Enabled=true no respawn.
 local function chams_maintain()
     local count = 0
     for pl, h in pairs(Chams.hl) do
-        if h.Adornee and pl.Character then
-            local hum = get_hum(pl.Character)
-            if hum and hum.Health <= 0 then
-                h.Enabled = false
-            else
-                h.Enabled = true
-                count += 1
-            end
+        local char = pl.Character
+        local hum  = char and get_hum(char)
+
+        -- adornee saiu da workspace (char destruído entre ciclos) ou sem char
+        if not char or not h.Adornee or h.Adornee.Parent == nil then
+            h.Enabled = false
+        elseif hum and hum.Health <= 0 then
+            -- morto: apaga mas não zera o adornee — CharacterAdded vai trocar
+            h.Enabled = false
+        else
+            h.Enabled = true
+            count    += 1
         end
     end
+
     if count <= MAX_HIGHLIGHTS then return end
 
+    -- ordena por distância, desliga os mais longes além do limite
     local lp_root = get_root(lp.Character)
     local origin  = lp_root and lp_root.Position or cam.CFrame.Position
     local live = {}
@@ -624,11 +595,11 @@ local function chams_maintain()
         if h.Enabled then
             local char = pl.Character
             local root = get_root(char) or (char and char.PrimaryPart)
-            live[#live+1] = {h = h, d = root and (root.Position - origin).Magnitude or math.huge}
+            live[#live+1] = {h=h, d=root and (root.Position-origin).Magnitude or math.huge}
         end
     end
-    table.sort(live, function(a, b) return a.d < b.d end)
-    for i = MAX_HIGHLIGHTS + 1, #live do live[i].h.Enabled = false end
+    table.sort(live, function(a,b) return a.d < b.d end)
+    for i = MAX_HIGHLIGHTS+1, #live do live[i].h.Enabled = false end
 end
 
 local function chams_hook(pl)
@@ -655,7 +626,6 @@ local function chams_unhook(pl)
     Chams.ally[pl] = nil
 end
 
--- Heartbeat do Rainbow só existe enquanto Chams E Rainbow estão ligados
 local function chams_sync_rainbow()
     local want = Chams.on and cfg.chams_rainbow
     if want and not Chams.rb_conn then
@@ -674,13 +644,13 @@ local function chams_sync_rainbow()
     elseif not want and Chams.rb_conn then
         Chams.rb_conn:Disconnect()
         Chams.rb_conn = nil
-        chams_restyle_all()                -- volta pras cores escolhidas
+        chams_restyle_all()
     end
 end
 
 local function chams_disable()
     Chams.on = false
-    Chams.loop_id += 1                     -- encerra o loop de manutenção
+    Chams.loop_id += 1
     for _, c in ipairs(Chams.gconns) do pcall(function() c:Disconnect() end) end
     table.clear(Chams.gconns)
     for pl in pairs(Chams.pconns) do chams_unhook(pl) end
@@ -1077,8 +1047,6 @@ local function hex3(c)
         math.floor(c.R*255+0.5), math.floor(c.G*255+0.5), math.floor(c.B*255+0.5))
 end
 
--- seletor RGB: prévia + 3 barras com gradiente (cada barra mostra o resultado
--- de mexer naquele canal com os outros dois fixos)
 local function make_rgb_picker(parent, title, init, on_change)
     local r, g, b = init.R, init.G, init.B
 
@@ -1148,7 +1116,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v8.2")
+    info_row(p, "Versão GUI", "v8.2.1")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     info_row(p, "Abrir/Fechar", "RSHIFT")
@@ -1234,9 +1202,7 @@ do
     make_toggle(p, "Team Check",    false, function(v) cfg.aim_teamcheck=v end)
     make_toggle(p, "Prediction",    true,  function(v) cfg.aim_predict=v end)
     make_slider(p, "FOV (px)",    20, 500, 120, "%d",   function(v) cfg.aim_fov=v update_fov_circle() end)
-    -- suavidade: 100 = instantâneo, 1 = muito suave. default 85
     make_slider(p, "Suavidade %", 1, 100,  85, "%d%%",  function(v) cfg.aim_smooth=v/100 end)
-    -- curva de aceleração: 10=snap puro, 90=quase linear. default 60
     make_slider(p, "Aceleração",  10, 90,  60, "%d",    function(v) cfg.aim_accel=v/100 end)
     sec(p, "ALVO")
     for _, part in ipairs({"Head","HumanoidRootPart","Torso"}) do
@@ -1244,7 +1210,6 @@ do
     end
 
     sec(p, "BOTÃO DE ATIVAR")
-    -- label que mostra o botão atual
     local key_lbl_row = mi("Frame", {
         Size=UDim2.new(1,0,0,30),
         BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
@@ -1322,7 +1287,6 @@ do
             if cfg.aim_key ~= opt.val then tw(btn,{BackgroundTransparency=0},0.1) end
         end)
     end
-    -- destaca o default (MB2)
     select_key(KEY_OPTIONS[1])
 end
 
@@ -1825,8 +1789,6 @@ conn("cursor_step", {Disconnect = function() RunService:UnbindFromRenderStep(STE
 -- ── MAIN LOOP ─────────────────────────────────────────────────
 local LOOP_NAME = "tc_loop_"..CONN_TAG
 RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, function()
-    -- ── AIMBOT ──────────────────────────────────────────────
-    -- verifica botão configurável: mouse button ou tecla
     local aim_held = false
     if cfg.aim_enabled and not gui_open then
         if cfg.aim_is_key then
@@ -1837,7 +1799,6 @@ RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, funct
     end
 
     if aim_held then
-
         local _, sp = get_aim_target()
         if sp then
             local vp     = cam.ViewportSize
@@ -1846,10 +1807,9 @@ RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, funct
             local dt     = math.clamp(now - aim_last_t, 0.001, 0.05)
             aim_last_t   = now
 
-            -- prediction: estima posição do alvo meio frame à frente
             local predicted = sp
             if cfg.aim_predict and aim_last_sp then
-                local vel   = (sp - aim_last_sp) / dt   -- px/s na tela
+                local vel   = (sp - aim_last_sp) / dt
                 predicted   = sp + vel * dt * 0.5
             end
             aim_last_sp = sp
@@ -1858,18 +1818,12 @@ RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, funct
             local dist  = delta.Magnitude
 
             if dist > 0.5 then
-                -- curva de aceleração: longe do centro = pulo maior; perto = suave
-                -- expoente cfg.aim_accel: 0.3=snap puro, 0.9=quase linear
                 local t_norm = math.clamp(dist / cfg.aim_fov, 0, 1)
                 local accel  = t_norm ^ cfg.aim_accel
-
                 local step = delta.Unit * (dist * cfg.aim_smooth * accel)
-
-                -- clamp anti-overshooting: nunca passa do alvo
                 if step.Magnitude > dist then
-                    step = delta   -- teletransporta direto se já está na última px
+                    step = delta
                 end
-
                 if mousemoverel then
                     mousemoverel(step.X, step.Y)
                 end
@@ -1879,7 +1833,6 @@ RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, funct
             aim_last_t  = tick()
         end
     else
-        -- reseta prediction quando solta o botão ou aim desligado
         aim_last_sp = nil
         aim_last_t  = tick()
     end
@@ -1907,7 +1860,6 @@ do
     bg.BorderSizePixel      = 0
     bg.Parent               = wg
 
-    -- "WELCOME"
     local wl = Instance.new("TextLabel")
     wl.Size               = UDim2.new(1,0,0,70)
     wl.Position           = UDim2.new(0,0,0.5,-85)
@@ -1920,7 +1872,6 @@ do
     wl.TextXAlignment     = Enum.TextXAlignment.Center
     wl.Parent             = bg
 
-    -- nome do jogador
     local nl = Instance.new("TextLabel")
     nl.Size               = UDim2.new(1,0,0,40)
     nl.Position           = UDim2.new(0,0,0.5,0)
@@ -1933,7 +1884,6 @@ do
     nl.TextXAlignment     = Enum.TextXAlignment.Center
     nl.Parent             = bg
 
-    -- linha decorativa sob o nome
     local line = Instance.new("Frame")
     line.Size                 = UDim2.new(0,0,0,2)
     line.Position             = UDim2.new(0.5,0,0.5,46)
@@ -1946,25 +1896,20 @@ do
     local ts   = TweenService
     local ease = TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
-    -- fade in fundo
     ts:Create(bg, TweenInfo.new(0.3), {BackgroundTransparency=0.45}):Play()
 
-    -- bounce no título
     wl.TextSize = 80
     ts:Create(wl, ease, {TextTransparency=0, TextSize=64}):Play()
 
-    -- nome aparece um pouco depois
     task.delay(0.18, function()
         ts:Create(nl, ease, {TextTransparency=0.1}):Play()
     end)
 
-    -- linha expande
     task.delay(0.3, function()
         ts:Create(line, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
             {Size=UDim2.new(0,220,0,2)}):Play()
     end)
 
-    -- hold 1.2s, então fade out e abre o painel
     task.delay(1.5, function()
         ts:Create(bg,   TweenInfo.new(0.35), {BackgroundTransparency=1}):Play()
         ts:Create(wl,   TweenInfo.new(0.35), {TextTransparency=1}):Play()
@@ -1979,7 +1924,6 @@ end
 -- ── ABERTURA ANIMADA ──────────────────────────────────────────
 main.Size     = UDim2.new(0,0,0,0)
 main.Position = UDim2.new(0.5,0,0.5,0)
--- abre logo depois do welcome
 task.delay(1.5, function()
     tw(main,
         {Size=UDim2.new(0,560,0,420), Position=UDim2.new(0.5,-280,0.5,-210)},
