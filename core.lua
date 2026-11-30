@@ -1,5 +1,6 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v8.3
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v8.6
 -- v8.3: chams_maintain detecta morte universal + re-apply no respawn + loop 0.15s
+-- v8.6: Inventory Viewer — aba Inventário (itens, ícone, equipado, quantidade, expandir/recolher, ordem por distância)
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -912,7 +913,7 @@ local content = mi("Frame", {
 }, main)
 
 -- ── PAGES ─────────────────────────────────────────────────────
-local TABS  = {"Início","Visual","Chams","Aimbot","Ferramentas","Destruct"}
+local TABS  = {"Início","Visual","Chams","Inventário","Aimbot","Ferramentas","Destruct"}
 local pages = {}
 for _, name in ipairs(TABS) do
     local p = mi("ScrollingFrame", {
@@ -1174,6 +1175,472 @@ local function make_rgb_picker(parent, title, init, on_change)
         function(t_) b = t_; changed() end)
 end
 
+-- ── INVENTORY VIEWER ──────────────────────────────────────────
+-- Três camadas, sem acoplamento entre elas:
+--   1) COLETA  inv_collect(pl)  — lê Tools/containers de UM jogador (sem UI, sem estado)
+--   2) ESTADO  hooks por evento só marcam o jogador como "sujo"; nada é lido sem necessidade
+--   3) UI      cards reutilizáveis; só atualiza o que mudou e só com a aba visível
+-- Nota: o Roblox só replica o Backpack para o próprio dono. De outros jogadores o item
+-- EQUIPADO (Tool dentro do Character) sempre aparece; o resto depende do jogo replicar.
+-- Desligado = zero conexões e zero loops.
+
+local INV_CUSTOM_NAMES = {"Inventory","Items","Loadout","Weapons","Gear","Inv"}
+local INV_CUSTOM_SET   = {}
+for _, n in ipairs(INV_CUSTOM_NAMES) do INV_CUSTOM_SET[n] = true end
+local INV_QTY_ATTRS    = {"Quantity","Amount","Count","Stack","Qty"}
+local INV_ROW_H        = 26
+
+local Inv = {
+    on          = false,
+    loop_id     = 0,
+    max_players = 15,
+    list        = nil,   -- Frame que recebe os cards (criado junto com a página)
+    status      = nil,   -- TextLabel de estado ("desativado", "ninguém no servidor")
+    hooks       = {},    -- [Player] = { conns = {}, watched = { [Instance] = {conns} } }
+    data        = {},    -- [Player] = { list, total, equipped, sig }
+    cards       = {},    -- [Player] = card (UI)
+    expanded    = {},    -- [Player] = bool
+    dirty       = {},    -- [Player] = true quando algo mudou desde a última leitura
+    dist        = {},    -- [Player] = distância em studs
+    shown       = {},    -- [Player] = true se está entre os N mais próximos
+    gconns      = {},    -- PlayerAdded / PlayerRemoving
+}
+
+-- ── 1) COLETA ────────────────────────────────────────────────
+local function inv_qty_of(inst)
+    for _, a in ipairs(INV_QTY_ATTRS) do
+        local v = inst:GetAttribute(a)
+        if type(v) == "number" and v > 0 then return math.floor(v) end
+    end
+    return 1
+end
+
+-- retorna list (itens agrupados por nome), total, nome do equipado, assinatura
+local function inv_collect(pl)
+    local by_name, list = {}, {}
+    local total, equipped = 0, nil
+
+    local function add(name, icon, qty, eq)
+        local it = by_name[name]
+        if not it then
+            it = {name = name, icon = icon or "", qty = 0, eq = false}
+            by_name[name] = it
+            list[#list+1] = it
+        elseif it.icon == "" and icon and icon ~= "" then
+            it.icon = icon
+        end
+        it.qty += qty
+        total  += qty
+        if eq then it.eq = true; equipped = equipped or name end
+    end
+
+    local function scan(container, is_equipped, allow_values)
+        for _, c in ipairs(container:GetChildren()) do
+            if c:IsA("Tool") then
+                add(c.Name, c.TextureId, inv_qty_of(c), is_equipped)
+            elseif allow_values and (c:IsA("IntValue") or c:IsA("NumberValue")) and c.Value > 0 then
+                add(c.Name, "", math.floor(c.Value), false)
+            end
+        end
+    end
+
+    local char = pl.Character
+    if char then scan(char, true, false) end                 -- equipado
+    local bp = pl:FindFirstChildOfClass("Backpack")
+    if bp then scan(bp, false, false) end                    -- mochila (se replicada)
+    for _, name in ipairs(INV_CUSTOM_NAMES) do               -- inventários customizados
+        local f = pl:FindFirstChild(name) or (char and char:FindFirstChild(name))
+        if f and not f:IsA("BasePart") and not f:IsA("Tool") then scan(f, false, true) end
+    end
+
+    table.sort(list, function(a, b)
+        if a.eq ~= b.eq then return a.eq end
+        return a.name < b.name
+    end)
+
+    local parts = table.create(#list)
+    for i, it in ipairs(list) do
+        parts[i] = it.name.."|"..it.qty.."|"..(it.eq and 1 or 0).."|"..it.icon
+    end
+    return list, total, equipped, table.concat(parts, ";")
+end
+
+-- ── 3) UI ────────────────────────────────────────────────────
+local function inv_make_row(parent)
+    local row = mi("Frame", {
+        Size=UDim2.new(1,0,0,INV_ROW_H),
+        BackgroundColor3=Color3.fromRGB(26,26,26), BorderSizePixel=0,
+    }, parent)
+    mi("UICorner", {CornerRadius=UDim.new(0,5)}, row)
+    local stroke = mi("UIStroke", {Color=cfg.ui_accent, Thickness=1, Enabled=false}, row)
+    reg(stroke, "Color")
+
+    local icon_bg = mi("Frame", {
+        Size=UDim2.new(0,20,0,20), Position=UDim2.new(0,6,0.5,-10),
+        BackgroundColor3=Color3.fromRGB(38,38,38), BorderSizePixel=0,
+    }, row)
+    mi("UICorner", {CornerRadius=UDim.new(0,4)}, icon_bg)
+    local letter = mi("TextLabel", {
+        Size=UDim2.new(1,0,1,0), BackgroundTransparency=1, Text="",
+        TextColor3=cfg.ui_sub, TextSize=11, Font=Enum.Font.GothamBold,
+    }, icon_bg)
+    local img = mi("ImageLabel", {
+        Size=UDim2.new(1,0,1,0), BackgroundTransparency=1, Image="",
+        ScaleType=Enum.ScaleType.Fit, Visible=false,
+    }, icon_bg)
+
+    local name = mi("TextLabel", {
+        Size=UDim2.new(1,-134,1,0), Position=UDim2.new(0,34,0,0),
+        BackgroundTransparency=1, Text="", TextColor3=cfg.ui_text,
+        TextSize=11, Font=Enum.Font.Gotham,
+        TextXAlignment=Enum.TextXAlignment.Left, TextTruncate=Enum.TextTruncate.AtEnd,
+    }, row)
+    local qty = mi("TextLabel", {
+        Size=UDim2.new(0,34,1,0), Position=UDim2.new(1,-98,0,0),
+        BackgroundTransparency=1, Text="", TextColor3=cfg.ui_sub,
+        TextSize=11, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right,
+    }, row)
+    local tag = mi("TextLabel", {
+        Size=UDim2.new(0,58,1,0), Position=UDim2.new(1,-62,0,0),
+        BackgroundTransparency=1, Text="EQUIPADO", TextColor3=cfg.ui_accent,
+        TextSize=9, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right,
+        Visible=false,
+    }, row)
+    reg(tag, "TextColor3")
+
+    return {row=row, stroke=stroke, letter=letter, img=img, name=name, qty=qty, tag=tag}
+end
+
+-- reaproveita as linhas existentes: só muda propriedades, não recria instâncias
+local function inv_render_items(pl)
+    local card, d = Inv.cards[pl], Inv.data[pl]
+    if not card or not d then return end
+    local list = d.list
+    card.empty.Visible = (#list == 0)
+
+    for i, it in ipairs(list) do
+        local r = card.rows[i]
+        if not r then
+            r = inv_make_row(card.body)
+            r.row.LayoutOrder = i
+            card.rows[i] = r
+        end
+        r.row.Visible    = true
+        r.name.Text      = it.name
+        r.qty.Text       = it.qty > 1 and ("x"..it.qty) or ""
+        r.tag.Visible    = it.eq
+        r.stroke.Enabled = it.eq
+        local has_icon   = it.icon ~= ""
+        r.img.Visible    = has_icon
+        if has_icon then r.img.Image = it.icon end
+        r.letter.Visible = not has_icon
+        r.letter.Text    = string.upper(string.sub(it.name, 1, 1))
+    end
+    for i = #list + 1, #card.rows do card.rows[i].row.Visible = false end
+    card.stale = false
+end
+
+local function inv_set_info(pl)
+    local card, d = Inv.cards[pl], Inv.data[pl]
+    if not card then return end
+    local dist = Inv.dist[pl]
+    local ds   = (dist and dist ~= math.huge) and string.format("%.0fm", dist) or "--"
+    local txt  = d and string.format("%d itens | %s", d.total, ds) or ds
+    if card.info_lbl.Text ~= txt then card.info_lbl.Text = txt end
+end
+
+local function inv_ensure_card(pl)
+    local card = Inv.cards[pl]
+    if card then return card end
+
+    local root = mi("Frame", {
+        Size=UDim2.new(1,0,0,0), AutomaticSize=Enum.AutomaticSize.Y,
+        BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0, Visible=false,
+    }, Inv.list)
+    mi("UICorner", {CornerRadius=UDim.new(0,6)}, root)
+    mi("UIListLayout", {
+        FillDirection=Enum.FillDirection.Vertical,
+        SortOrder=Enum.SortOrder.LayoutOrder, Padding=UDim.new(0,2),
+    }, root)
+
+    local head = mi("TextButton", {
+        LayoutOrder=1, Size=UDim2.new(1,0,0,36), BackgroundTransparency=1,
+        Text="", AutoButtonColor=false,
+    }, root)
+    local name_lbl = mi("TextLabel", {
+        Size=UDim2.new(1,-150,0,16), Position=UDim2.new(0,10,0,3),
+        BackgroundTransparency=1, Text=pl.DisplayName, TextColor3=cfg.ui_text,
+        TextSize=12, Font=Enum.Font.GothamBold,
+        TextXAlignment=Enum.TextXAlignment.Left, TextTruncate=Enum.TextTruncate.AtEnd,
+    }, head)
+    local eq_lbl = mi("TextLabel", {
+        Size=UDim2.new(1,-150,0,14), Position=UDim2.new(0,10,0,19),
+        BackgroundTransparency=1, Text="", TextColor3=cfg.ui_sub,
+        TextSize=10, Font=Enum.Font.Gotham,
+        TextXAlignment=Enum.TextXAlignment.Left, TextTruncate=Enum.TextTruncate.AtEnd,
+    }, head)
+    local info_lbl = mi("TextLabel", {
+        Size=UDim2.new(0,112,1,0), Position=UDim2.new(1,-136,0,0),
+        BackgroundTransparency=1, Text="", TextColor3=cfg.ui_sub,
+        TextSize=11, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Right,
+    }, head)
+    local arrow = mi("TextLabel", {
+        Size=UDim2.new(0,20,1,0), Position=UDim2.new(1,-24,0,0),
+        BackgroundTransparency=1, Text="+", TextColor3=cfg.ui_accent,
+        TextSize=16, Font=Enum.Font.GothamBold,
+    }, head)
+    reg(arrow, "TextColor3")
+
+    local body = mi("Frame", {
+        LayoutOrder=2, Size=UDim2.new(1,0,0,0), AutomaticSize=Enum.AutomaticSize.Y,
+        BackgroundTransparency=1, Visible=false,
+    }, root)
+    mi("UIListLayout", {SortOrder=Enum.SortOrder.LayoutOrder, Padding=UDim.new(0,3)}, body)
+    mi("UIPadding", {
+        PaddingLeft=UDim.new(0,8), PaddingRight=UDim.new(0,8), PaddingBottom=UDim.new(0,8),
+    }, body)
+    local empty = mi("TextLabel", {
+        LayoutOrder=0, Size=UDim2.new(1,0,0,22), BackgroundTransparency=1,
+        Text="Nenhum item visível", TextColor3=cfg.ui_sub,
+        TextSize=10, Font=Enum.Font.Gotham, Visible=false,
+    }, body)
+
+    card = {
+        root=root, body=body, empty=empty, rows={}, stale=false,
+        name_lbl=name_lbl, eq_lbl=eq_lbl, info_lbl=info_lbl, arrow=arrow,
+    }
+    Inv.cards[pl] = card
+
+    function card.set_expanded(v)
+        Inv.expanded[pl] = v
+        body.Visible     = v
+        arrow.Text       = v and "-" or "+"
+        if v then
+            if card.stale then inv_render_items(pl) end
+            Inv.dirty[pl] = true            -- pega o estado mais recente ao abrir
+        end
+    end
+    head.MouseButton1Click:Connect(function() card.set_expanded(not Inv.expanded[pl]) end)
+    return card
+end
+
+local function inv_refresh_data(pl)
+    local card = inv_ensure_card(pl)
+    local list, total, equipped, sig = inv_collect(pl)
+    local old = Inv.data[pl]
+    Inv.data[pl] = {list=list, total=total, equipped=equipped, sig=sig}
+
+    local eq_txt = equipped and ("Segurando: "..equipped) or "Nada equipado"
+    if card.eq_lbl.Text ~= eq_txt then card.eq_lbl.Text = eq_txt end
+    inv_set_info(pl)
+
+    if not old or old.sig ~= sig then                 -- só mexe nas linhas se mudou de fato
+        if Inv.expanded[pl] then inv_render_items(pl) else card.stale = true end
+    end
+end
+
+-- ── 2) ESTADO / EVENTOS ──────────────────────────────────────
+local function inv_mark(pl) Inv.dirty[pl] = true end
+
+local function inv_watch(pl, inst)
+    local h = Inv.hooks[pl]
+    if not h or h.watched[inst] then return end
+    h.watched[inst] = {
+        inst.ChildAdded:Connect(function() inv_mark(pl) end),
+        inst.ChildRemoved:Connect(function() inv_mark(pl) end),
+    }
+end
+
+-- varre os containers atuais do jogador; só roda em eventos de estrutura
+local function inv_rewatch(pl)
+    local h = Inv.hooks[pl]
+    if not h then return end
+    for inst, cs in pairs(h.watched) do               -- descarta containers destruídos
+        if not inst.Parent then
+            for _, c in ipairs(cs) do pcall(function() c:Disconnect() end) end
+            h.watched[inst] = nil
+        end
+    end
+    local char = pl.Character
+    if char then inv_watch(pl, char) end
+    local bp = pl:FindFirstChildOfClass("Backpack")
+    if bp then inv_watch(pl, bp) end
+    for _, name in ipairs(INV_CUSTOM_NAMES) do
+        local f = pl:FindFirstChild(name) or (char and char:FindFirstChild(name))
+        if f and not f:IsA("BasePart") and not f:IsA("Tool") then inv_watch(pl, f) end
+    end
+    inv_mark(pl)
+end
+
+local function inv_hook(pl)
+    if pl == lp or Inv.hooks[pl] then return end
+    local h = {conns = {}, watched = {}}
+    Inv.hooks[pl] = h
+    h.conns[1] = pl.CharacterAdded:Connect(function() inv_rewatch(pl) end)
+    h.conns[2] = pl.ChildAdded:Connect(function(c)
+        if c:IsA("Backpack") or INV_CUSTOM_SET[c.Name] then inv_rewatch(pl) end
+    end)
+    inv_rewatch(pl)
+end
+
+local function inv_unhook(pl)
+    local h = Inv.hooks[pl]
+    if h then
+        for _, c in ipairs(h.conns) do pcall(function() c:Disconnect() end) end
+        for _, cs in pairs(h.watched) do
+            for _, c in ipairs(cs) do pcall(function() c:Disconnect() end) end
+        end
+        Inv.hooks[pl] = nil
+    end
+    local card = Inv.cards[pl]
+    if card then pcall(function() card.root:Destroy() end); Inv.cards[pl] = nil end
+    Inv.data[pl], Inv.dirty[pl], Inv.expanded[pl] = nil, nil, nil
+    Inv.dist[pl], Inv.shown[pl] = nil, nil
+end
+
+-- distância + ordenação; só cria/mostra card para os N mais próximos
+local function inv_update_order()
+    local lr     = get_root(lp.Character)
+    local origin = lr and lr.Position or cam.CFrame.Position
+
+    local arr = {}
+    for pl in pairs(Inv.hooks) do
+        local ch   = pl.Character
+        local root = get_root(ch) or (ch and ch.PrimaryPart)
+        local d    = root and (root.Position - origin).Magnitude or math.huge
+        Inv.dist[pl] = d
+        arr[#arr+1]  = {pl = pl, d = d}
+    end
+    table.sort(arr, function(a, b) return a.d < b.d end)
+
+    for rank, e in ipairs(arr) do
+        local pl   = e.pl
+        local show = rank <= Inv.max_players
+        Inv.shown[pl] = show
+        if show then
+            local card = inv_ensure_card(pl)
+            if card.root.LayoutOrder ~= rank then card.root.LayoutOrder = rank end
+            if not card.root.Visible then
+                card.root.Visible = true
+                Inv.dirty[pl] = true                  -- acabou de entrar no top-N: lê agora
+            end
+            inv_set_info(pl)
+        else
+            local card = Inv.cards[pl]
+            if card and card.root.Visible then card.root.Visible = false end
+        end
+    end
+
+    if Inv.status then
+        Inv.status.Visible = (#arr == 0)
+        Inv.status.Text    = "Nenhum outro jogador no servidor"
+    end
+end
+
+local function inv_process_dirty()
+    for pl in pairs(Inv.dirty) do
+        Inv.dirty[pl] = nil
+        if Inv.shown[pl] and Inv.hooks[pl] then inv_refresh_data(pl) end
+    end
+end
+
+local function inv_ui_visible()
+    local pg = pages["Inventário"]
+    return pg ~= nil and pg.Visible and main.Visible
+end
+
+local function inv_start_loop()
+    Inv.loop_id += 1
+    local id = Inv.loop_id
+    task.spawn(function()
+        local n = 0
+        while Inv.on and Inv.loop_id == id do
+            task.wait(0.25)
+            n += 1
+            -- com a aba fechada nada é lido: os eventos só acumulam "sujo"
+            if inv_ui_visible() then
+                if n % 2 == 0 then inv_update_order() end          -- 0,5s: distância/ordem
+                if n % 12 == 0 then                                -- 3s: quantidade por atributo
+                    for pl, v in pairs(Inv.expanded) do
+                        if v then Inv.dirty[pl] = true end
+                    end
+                end
+                inv_process_dirty()
+            end
+        end
+    end)
+end
+
+local function inv_disable()
+    Inv.on = false
+    Inv.loop_id += 1
+    for _, c in ipairs(Inv.gconns) do pcall(function() c:Disconnect() end) end
+    table.clear(Inv.gconns)
+    for pl in pairs(Inv.hooks) do inv_unhook(pl) end
+    if Inv.status then
+        Inv.status.Text    = "Desativado — ligue o Inventory Viewer acima"
+        Inv.status.Visible = true
+    end
+end
+
+local function inv_enable()
+    if Inv.on then return end
+    Inv.on = true
+    for _, pl in ipairs(Players:GetPlayers()) do inv_hook(pl) end
+    Inv.gconns[#Inv.gconns+1] = Players.PlayerAdded:Connect(inv_hook)
+    Inv.gconns[#Inv.gconns+1] = Players.PlayerRemoving:Connect(inv_unhook)
+    inv_update_order()
+    inv_process_dirty()
+    inv_start_loop()
+end
+
+local function inv_set_all(v)
+    for _, card in pairs(Inv.cards) do
+        if card.root.Visible then card.set_expanded(v) end
+    end
+end
+
+cleanups[#cleanups+1] = inv_disable
+
+-- ── PAGE: INVENTÁRIO ──────────────────────────────────────────
+do
+    local p = pages["Inventário"]
+    sec(p, "INVENTORY VIEWER")
+    make_toggle(p, "Ativar Inventory Viewer", false, function(v)
+        if v then inv_enable() else inv_disable() end
+    end)
+    make_slider(p, "Máx. de jogadores listados", 3, 30, 15, "%d", function(v)
+        Inv.max_players = v
+        if Inv.on then inv_update_order() end
+    end)
+    make_btn(p, "Expandir todos",  Color3.fromRGB(25,25,25), function() inv_set_all(true)  end)
+    make_btn(p, "Recolher todos",  Color3.fromRGB(25,25,25), function() inv_set_all(false) end)
+
+    local hint = mi("TextLabel", {
+        Size=UDim2.new(1,0,0,44), BackgroundTransparency=1,
+        Text="O Roblox só replica o Backpack para o dono. De outros jogadores o item EQUIPADO sempre aparece; o resto só se o jogo replicar.",
+        TextColor3=cfg.ui_sub, TextSize=10, Font=Enum.Font.Gotham,
+        TextWrapped=true, TextXAlignment=Enum.TextXAlignment.Left,
+        TextYAlignment=Enum.TextYAlignment.Top,
+    }, p)
+
+    sec(p, "JOGADORES (mais próximos primeiro)")
+    Inv.status = mi("TextLabel", {
+        Size=UDim2.new(1,0,0,26), BackgroundTransparency=1,
+        Text="Desativado — ligue o Inventory Viewer acima",
+        TextColor3=cfg.ui_sub, TextSize=11, Font=Enum.Font.Gotham,
+    }, p)
+
+    Inv.list = mi("Frame", {
+        Size=UDim2.new(1,0,0,0), AutomaticSize=Enum.AutomaticSize.Y,
+        BackgroundTransparency=1,
+    }, p)
+    mi("UIListLayout", {
+        FillDirection=Enum.FillDirection.Vertical,
+        SortOrder=Enum.SortOrder.LayoutOrder, Padding=UDim.new(0,6),
+    }, Inv.list)
+end
+
 -- ── PAGE: INÍCIO ──────────────────────────────────────────────
 do
     local p = pages["Início"]
@@ -1196,7 +1663,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v8.2")
+    info_row(p, "Versão GUI", "v8.6")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     local function tgl_keys_str()
