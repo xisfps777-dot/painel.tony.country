@@ -89,6 +89,8 @@ local cfg = {
     chams_rb_speed     = 0.25,   -- ciclos por segundo
     chams_team_check   = false,
     chams_enemies_only = false,
+    -- v8.3+: teclas de toggle do painel
+    toggle_keys = { Enum.KeyCode.RightShift },  -- lista de teclas ativas
 }
 
 -- ── TEMA ─────────────────────────────────────────────────────
@@ -1197,7 +1199,37 @@ do
     info_row(p, "Versão GUI", "v8.2")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
-    info_row(p, "Abrir/Fechar", "RSHIFT")
+    local function tgl_keys_str()
+        local names = {}
+        for _, kc in ipairs(cfg.toggle_keys) do
+            names[#names+1] = tostring(kc):match("KeyCode%.(.+)") or tostring(kc)
+        end
+        return #names > 0 and table.concat(names, " / ") or "(nenhuma)"
+    end
+    local abrir_row_lbl
+    do
+        local row = mi("Frame", {
+            Size=UDim2.new(1,0,0,30),
+            BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
+        }, p)
+        mi("UICorner", {CornerRadius=UDim.new(0,6)}, row)
+        mi("TextLabel", {
+            Size=UDim2.new(0.5,0,1,0), Position=UDim2.new(0,10,0,0),
+            BackgroundTransparency=1, Text="Abrir/Fechar", TextColor3=cfg.ui_sub,
+            TextSize=11, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
+        }, row)
+        abrir_row_lbl = mi("TextLabel", {
+            Size=UDim2.new(0.5,-10,1,0), Position=UDim2.new(0.5,0,0,0),
+            BackgroundTransparency=1, Text=tgl_keys_str(), TextColor3=cfg.ui_text,
+            TextSize=11, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right,
+        }, row)
+    end
+    -- função global para atualizar o label quando as teclas mudarem
+    getgenv().TC_UPDATE_TOGGLE_LABEL = function()
+        if abrir_row_lbl and abrir_row_lbl.Parent then
+            abrir_row_lbl.Text = tgl_keys_str()
+        end
+    end
     sec(p, "QUICK TOGGLES")
     make_toggle(p, "ESP",        false, function(v) cfg.esp_enabled=v end)
     make_toggle(p, "Aimbot",     false, function(v) cfg.aim_enabled=v update_fov_circle() end)
@@ -1421,6 +1453,127 @@ do
             cnt=0; last_t=now
         end
     end))
+
+    -- ── TECLA DE TOGGLE ──────────────────────────────────────
+    sec(p, "TECLA DE TOGGLE")
+
+    -- label que mostra as teclas ativas atualmente
+    local tgl_lbl_row = mi("Frame", {
+        Size=UDim2.new(1,0,0,30),
+        BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
+    }, p)
+    mi("UICorner", {CornerRadius=UDim.new(0,6)}, tgl_lbl_row)
+    mi("TextLabel", {
+        Size=UDim2.new(0.5,0,1,0), Position=UDim2.new(0,10,0,0),
+        BackgroundTransparency=1, Text="Teclas ativas", TextColor3=cfg.ui_sub,
+        TextSize=11, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
+    }, tgl_lbl_row)
+    local tgl_cur_lbl = mi("TextLabel", {
+        Size=UDim2.new(0.5,-10,1,0), Position=UDim2.new(0.5,0,0,0),
+        BackgroundTransparency=1, Text="RightShift", TextColor3=cfg.ui_text,
+        TextSize=11, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right,
+    }, tgl_lbl_row)
+
+    -- opções de tecla disponíveis (multi-select: pode combinar várias)
+    local TOGGLE_KEY_OPTIONS = {
+        { label="RightShift",   val=Enum.KeyCode.RightShift },
+        { label="LeftAlt",      val=Enum.KeyCode.LeftAlt },
+        { label="RightAlt",     val=Enum.KeyCode.RightAlt },
+        { label="CapsLock",     val=Enum.KeyCode.CapsLock },
+        { label="Insert",       val=Enum.KeyCode.Insert },
+        { label="Home",         val=Enum.KeyCode.Home },
+        { label="Delete",       val=Enum.KeyCode.Delete },
+        { label="End",          val=Enum.KeyCode.End },
+        { label="F1",           val=Enum.KeyCode.F1 },
+        { label="F2",           val=Enum.KeyCode.F2 },
+        { label="F3",           val=Enum.KeyCode.F3 },
+        { label="F4",           val=Enum.KeyCode.F4 },
+        { label="Z",            val=Enum.KeyCode.Z },
+        { label="X",            val=Enum.KeyCode.X },
+        { label="P",            val=Enum.KeyCode.P },
+    }
+
+    -- atualiza o label de teclas ativas
+    local function refresh_tgl_label()
+        local names = {}
+        for _, kc in ipairs(cfg.toggle_keys) do
+            for _, opt in ipairs(TOGGLE_KEY_OPTIONS) do
+                if opt.val == kc then names[#names+1] = opt.label; break end
+            end
+        end
+        tgl_cur_lbl.Text = #names > 0 and table.concat(names, " + ") or "(nenhuma)"
+    end
+
+    -- toggle individual de cada tecla (clique liga/desliga, mantém as outras)
+    local tgl_key_btns = {}
+    local function is_tgl_active(kc)
+        for _, k in ipairs(cfg.toggle_keys) do
+            if k == kc then return true end
+        end
+        return false
+    end
+    local function set_tgl_key_visual(entry)
+        local active = is_tgl_active(entry.opt.val)
+        tw(entry.btn, {
+            BackgroundColor3 = active and cfg.ui_accent or Color3.fromRGB(25,25,25),
+            BackgroundTransparency = active and 0.1 or 0,
+        }, 0.12)
+    end
+    theme_fns[#theme_fns+1] = function()
+        for _, entry in ipairs(tgl_key_btns) do
+            if is_tgl_active(entry.opt.val) then
+                entry.btn.BackgroundColor3 = cfg.ui_accent
+            end
+        end
+    end
+    local function toggle_tgl_key(opt)
+        -- se já está na lista, remove; senão adiciona
+        for i, kc in ipairs(cfg.toggle_keys) do
+            if kc == opt.val then
+                table.remove(cfg.toggle_keys, i)
+                for _, entry in ipairs(tgl_key_btns) do set_tgl_key_visual(entry) end
+                refresh_tgl_label()
+                if getgenv().TC_UPDATE_TOGGLE_LABEL then getgenv().TC_UPDATE_TOGGLE_LABEL() end
+                return
+            end
+        end
+        cfg.toggle_keys[#cfg.toggle_keys+1] = opt.val
+        for _, entry in ipairs(tgl_key_btns) do set_tgl_key_visual(entry) end
+        refresh_tgl_label()
+        if getgenv().TC_UPDATE_TOGGLE_LABEL then getgenv().TC_UPDATE_TOGGLE_LABEL() end
+    end
+
+    local tgl_grid = mi("Frame", {
+        Size=UDim2.new(1,0,0,0), BackgroundTransparency=1,
+        AutomaticSize=Enum.AutomaticSize.Y,
+    }, p)
+    mi("UIGridLayout", {
+        CellSize=UDim2.new(0.5,-4,0,30),
+        CellPaddingV=UDim2.new(0,4), CellPaddingH=UDim2.new(0,4),
+        SortOrder=Enum.SortOrder.LayoutOrder,
+        HorizontalAlignment=Enum.HorizontalAlignment.Left,
+    }, tgl_grid)
+
+    for i, opt in ipairs(TOGGLE_KEY_OPTIONS) do
+        local btn = mi("TextButton", {
+            LayoutOrder=i,
+            BackgroundColor3=Color3.fromRGB(25,25,25), BorderSizePixel=0,
+            Text=opt.label, TextColor3=cfg.ui_text,
+            TextSize=11, Font=Enum.Font.Gotham, AutoButtonColor=false,
+        }, tgl_grid)
+        mi("UICorner", {CornerRadius=UDim.new(0,6)}, btn)
+        local entry = {btn=btn, opt=opt}
+        tgl_key_btns[#tgl_key_btns+1] = entry
+        btn.MouseButton1Click:Connect(function() toggle_tgl_key(opt) end)
+        btn.MouseEnter:Connect(function()
+            if not is_tgl_active(opt.val) then tw(btn,{BackgroundTransparency=0.4},0.1) end
+        end)
+        btn.MouseLeave:Connect(function()
+            if not is_tgl_active(opt.val) then tw(btn,{BackgroundTransparency=0},0.1) end
+        end)
+    end
+    -- destaca o default (RightShift)
+    for _, entry in ipairs(tgl_key_btns) do set_tgl_key_visual(entry) end
 
     sec(p, "MISC")
     make_toggle(p, "No Clip", false, function(v)
@@ -1854,15 +2007,20 @@ local function try_toggle()
 end
 
 conn("toggle_key", UserInputService.InputBegan:Connect(function(inp)
-    if inp.KeyCode == Enum.KeyCode.RightShift then try_toggle() end
+    for _, kc in ipairs(cfg.toggle_keys) do
+        if inp.KeyCode == kc then try_toggle(); break end
+    end
 end))
 
 local STEP_NAME = "tc_"..CONN_TAG
-local shift_was = false
+local prev_toggle_down = false
 RunService:BindToRenderStep(STEP_NAME, Enum.RenderPriority.Last.Value + 1, function()
-    local down = UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
-    if down and not shift_was then try_toggle() end
-    shift_was = down
+    local down = false
+    for _, kc in ipairs(cfg.toggle_keys) do
+        if UserInputService:IsKeyDown(kc) then down = true; break end
+    end
+    if down and not prev_toggle_down then try_toggle() end
+    prev_toggle_down = down
 
     if gui_open and main.Visible then cursor_hold() else cursor_release() end
 end)
