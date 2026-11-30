@@ -601,8 +601,12 @@ local function chams_refresh_all()
 end
 
 -- morte + limite de 31 highlights + re-apply quando char muda (Arsenal e jogos similares)
+-- v8.4: full-scan universal — garante cobertura em qualquer experiência,
+--       inclusive jogos com spawn lento, chars customizados ou CharacterAdded perdido
 local function chams_maintain()
     local count = 0
+
+    -- ── passo 1: mantém e valida highlights já existentes ────────
     for pl, h in pairs(Chams.hl) do
         local char = pl.Character
 
@@ -628,6 +632,19 @@ local function chams_maintain()
             h.Enabled = true
             count += 1
         end
+    end
+
+    -- ── passo 2: full-scan — cobre players sem highlight ainda ───
+    -- Necessário para jogos onde o char não estava pronto quando chams_hook
+    -- foi chamado (spawn lento, estrutura customizada, CharacterAdded perdido).
+    for _, pl in ipairs(Players:GetPlayers()) do
+        if pl == lp then continue end
+        if Chams.hl[pl] then continue end          -- já tratado acima
+        local char = pl.Character
+        if not char then continue end
+        local hum  = get_hum(char)
+        if not char_is_alive(char, hum) then continue end
+        chams_apply(pl)                             -- cria e aplica o highlight
     end
 
     if count <= MAX_HIGHLIGHTS then return end
