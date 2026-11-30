@@ -666,10 +666,24 @@ end
 local function chams_hook(pl)
     if pl == lp or Chams.pconns[pl] then return end
     Chams.pconns[pl] = {
-        pl.CharacterAdded:Connect(function() chams_apply(pl) end),
+        -- v8.5: aguarda o char estar pronto antes de aplicar;
+        -- sem o wait o Adornee é definido num char parcial e o Highlight
+        -- some assim que o motor termina de montar o personagem
+        pl.CharacterAdded:Connect(function(char)
+            -- espera HumanoidRootPart ou qualquer BasePart estar presente
+            local ok = pcall(function()
+                char:WaitForChild("HumanoidRootPart", 4)
+            end)
+            if not ok then
+                -- fallback: aguarda pelo menos um frame pra char terminar de montar
+                task.wait()
+            end
+            if Chams.on then chams_apply(pl) end
+        end),
+        -- v8.5: desabilita o highlight mas mantém o objeto pra reusar no respawn
         pl.CharacterRemoving:Connect(function()
             local h = Chams.hl[pl]
-            if h then h.Adornee = nil end
+            if h then h.Adornee = nil; h.Enabled = false end
         end),
         pl:GetPropertyChangedSignal("Team"):Connect(function() chams_apply(pl) end),
     }
