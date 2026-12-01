@@ -115,6 +115,8 @@ local cfg = {
     radar_clamp      = true,                         -- fora do alcance: fixa na borda
     -- v8.3+: teclas de toggle do painel
     toggle_keys = { Enum.KeyCode.RightShift },  -- lista de teclas ativas
+    -- v8.8: teclas de toggle do aimbot (liga/desliga sem abrir o painel)
+    aim_toggle_keys = { Enum.KeyCode.F },
 }
 
 -- ── TEMA ─────────────────────────────────────────────────────
@@ -1895,6 +1897,129 @@ do
     end
     -- destaca o default (MB2)
     select_key(KEY_OPTIONS[1])
+
+    -- ── v8.8: TECLA DE TOGGLE DO AIMBOT (liga/desliga sem abrir o painel) ──
+    sec(p, "TECLA DE LIGA/DESLIGA (SEM ABRIR O PAINEL)")
+
+    local aimtgl_lbl_row = mi("Frame", {
+        Size=UDim2.new(1,0,0,30),
+        BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
+    }, p)
+    mi("UICorner", {CornerRadius=UDim.new(0,6)}, aimtgl_lbl_row)
+    mi("TextLabel", {
+        Size=UDim2.new(0.5,0,1,0), Position=UDim2.new(0,10,0,0),
+        BackgroundTransparency=1, Text="Teclas ativas", TextColor3=cfg.ui_sub,
+        TextSize=11, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
+    }, aimtgl_lbl_row)
+    local aimtgl_cur_lbl = mi("TextLabel", {
+        Size=UDim2.new(0.5,-10,1,0), Position=UDim2.new(0.5,0,0,0),
+        BackgroundTransparency=1, Text="F", TextColor3=cfg.ui_text,
+        TextSize=11, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right,
+    }, aimtgl_lbl_row)
+
+    -- lista de teclas disponíveis pro toggle do aimbot (multi-select: pode combinar)
+    local AIM_TOGGLE_KEY_OPTIONS = {
+        { label="F",            val=Enum.KeyCode.F },
+        { label="G",            val=Enum.KeyCode.G },
+        { label="C",            val=Enum.KeyCode.C },
+        { label="V",            val=Enum.KeyCode.V },
+        { label="T",            val=Enum.KeyCode.T },
+        { label="B",            val=Enum.KeyCode.B },
+        { label="Tab",          val=Enum.KeyCode.Tab },
+        { label="LeftControl",  val=Enum.KeyCode.LeftControl },
+        { label="LeftShift",    val=Enum.KeyCode.LeftShift },
+        { label="CapsLock",     val=Enum.KeyCode.CapsLock },
+        { label="MouseButton4", val=Enum.KeyCode.ButtonX },  -- fallback visual; mouse btn tratado à parte
+        { label="F5",           val=Enum.KeyCode.F5 },
+        { label="F6",           val=Enum.KeyCode.F6 },
+        { label="Insert",       val=Enum.KeyCode.Insert },
+        { label="Delete",       val=Enum.KeyCode.Delete },
+    }
+
+    local function refresh_aimtgl_label()
+        local names = {}
+        for _, kc in ipairs(cfg.aim_toggle_keys) do
+            for _, opt in ipairs(AIM_TOGGLE_KEY_OPTIONS) do
+                if opt.val == kc then names[#names+1] = opt.label; break end
+            end
+        end
+        aimtgl_cur_lbl.Text = #names > 0 and table.concat(names, " + ") or "(nenhuma)"
+    end
+
+    local aimtgl_key_btns = {}
+    local function is_aimtgl_active(kc)
+        for _, k in ipairs(cfg.aim_toggle_keys) do
+            if k == kc then return true end
+        end
+        return false
+    end
+    local function set_aimtgl_key_visual(entry)
+        local active = is_aimtgl_active(entry.opt.val)
+        tw(entry.btn, {
+            BackgroundColor3 = active and cfg.ui_accent or Color3.fromRGB(25,25,25),
+            BackgroundTransparency = active and 0.1 or 0,
+        }, 0.12)
+    end
+    theme_fns[#theme_fns+1] = function()
+        for _, entry in ipairs(aimtgl_key_btns) do
+            if is_aimtgl_active(entry.opt.val) then
+                entry.btn.BackgroundColor3 = cfg.ui_accent
+            end
+        end
+    end
+    local function toggle_aimtgl_key(opt)
+        for i, kc in ipairs(cfg.aim_toggle_keys) do
+            if kc == opt.val then
+                table.remove(cfg.aim_toggle_keys, i)
+                for _, entry in ipairs(aimtgl_key_btns) do set_aimtgl_key_visual(entry) end
+                refresh_aimtgl_label()
+                return
+            end
+        end
+        cfg.aim_toggle_keys[#cfg.aim_toggle_keys+1] = opt.val
+        for _, entry in ipairs(aimtgl_key_btns) do set_aimtgl_key_visual(entry) end
+        refresh_aimtgl_label()
+    end
+
+    local aimtgl_grid = mi("Frame", {
+        Size=UDim2.new(1,0,0,0), BackgroundTransparency=1,
+        AutomaticSize=Enum.AutomaticSize.Y,
+    }, p)
+    mi("UIGridLayout", {
+        CellSize=UDim2.new(0.5,-4,0,30),
+        CellPadding=UDim2.new(0,4,0,4),
+        SortOrder=Enum.SortOrder.LayoutOrder,
+        HorizontalAlignment=Enum.HorizontalAlignment.Left,
+    }, aimtgl_grid)
+
+    for i, opt in ipairs(AIM_TOGGLE_KEY_OPTIONS) do
+        local btn = mi("TextButton", {
+            LayoutOrder=i,
+            BackgroundColor3=Color3.fromRGB(25,25,25), BorderSizePixel=0,
+            Text=opt.label, TextColor3=cfg.ui_text,
+            TextSize=11, Font=Enum.Font.Gotham, AutoButtonColor=false,
+        }, aimtgl_grid)
+        mi("UICorner", {CornerRadius=UDim.new(0,6)}, btn)
+        local entry = {btn=btn, opt=opt}
+        aimtgl_key_btns[#aimtgl_key_btns+1] = entry
+        btn.MouseButton1Click:Connect(function() toggle_aimtgl_key(opt) end)
+        btn.MouseEnter:Connect(function()
+            if not is_aimtgl_active(opt.val) then tw(btn,{BackgroundTransparency=0.4},0.1) end
+        end)
+        btn.MouseLeave:Connect(function()
+            if not is_aimtgl_active(opt.val) then tw(btn,{BackgroundTransparency=0},0.1) end
+        end)
+    end
+    for _, entry in ipairs(aimtgl_key_btns) do set_aimtgl_key_visual(entry) end
+    refresh_aimtgl_label()
+
+    mi("TextLabel", {
+        Size=UDim2.new(1,0,0,28), BackgroundTransparency=1,
+        Text="Aperte a tecla (ou combinação) a qualquer momento, painel aberto ou fechado, pra ligar/desligar o aimbot.",
+        TextColor3=cfg.ui_sub, TextSize=10, Font=Enum.Font.Gotham,
+        TextWrapped=true, TextXAlignment=Enum.TextXAlignment.Left,
+        TextYAlignment=Enum.TextYAlignment.Top,
+    }, p)
 end
 
 -- ── PAGE: FERRAMENTAS ─────────────────────────────────────────
@@ -2498,6 +2623,27 @@ end
 conn("toggle_key", UserInputService.InputBegan:Connect(function(inp)
     for _, kc in ipairs(cfg.toggle_keys) do
         if inp.KeyCode == kc then try_toggle(); break end
+    end
+end))
+
+-- ── v8.8: TOGGLE DO AIMBOT POR TECLA DEDICADA ──────────────────
+-- liga/desliga cfg.aim_enabled direto, sem abrir o painel e sem mexer nas toggles.
+-- sincroniza com os toggles "Aimbot" (Início + aba Aimbot) via toggle_set("aim", v)
+-- pra manter o visual do painel coerente se o usuário abrir depois.
+local last_aim_toggle = 0
+local function try_aim_toggle()
+    if UserInputService:GetFocusedTextBox() then return end
+    local now = os.clock()
+    if now - last_aim_toggle < 0.25 then return end
+    last_aim_toggle = now
+    cfg.aim_enabled = not cfg.aim_enabled
+    update_fov_circle()
+    toggle_set("aim", cfg.aim_enabled)
+end
+
+conn("aim_toggle_key", UserInputService.InputBegan:Connect(function(inp)
+    for _, kc in ipairs(cfg.aim_toggle_keys) do
+        if inp.KeyCode == kc then try_aim_toggle(); break end
     end
 end))
 
