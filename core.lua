@@ -1,7 +1,9 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v8.7
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v8.9
 -- v8.3: chams_maintain detecta morte universal + re-apply no respawn + loop 0.15s
 -- v8.6: Inventory Viewer — aba Inventário (itens, ícone, equipado, quantidade, expandir/recolher, ordem por distância)
 -- v8.7: Radar Player (aba Radar) + toggles duplicados agora sincronizam entre abas
+-- v8.8: Tecla dedicada de liga/desliga do aimbot (sem abrir painel) — multi-select, configurável
+-- v8.9: Fix sincronização visual do aim_toggle + indicador ON/OFF na tela ao pressionar
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -73,12 +75,12 @@ local cfg = {
     teamcheck     = false,
     aim_enabled   = false,
     aim_fov       = 120,
-    aim_smooth    = 0.85,   -- v7.9: default mais agressivo (era 0.18)
-    aim_predict   = true,   -- v7.9: compensação de velocidade do alvo
-    aim_accel     = 0.6,    -- v7.9: expoente da curva (0.3=snap puro, 0.9=linear)
+    aim_smooth    = 0.85,
+    aim_predict   = true,
+    aim_accel     = 0.6,
     aim_part      = "Head",
     aim_teamcheck = false,
-    aim_key       = Enum.UserInputType.MouseButton2,  -- v8.0: botão configurável
+    aim_key       = Enum.UserInputType.MouseButton2,
     aim_is_key    = false,
     cam_fov       = 70,
     -- v8.2: Chams
@@ -89,34 +91,36 @@ local cfg = {
     chams_fill_t       = 0.5,
     chams_outline_t    = 0,
     chams_rainbow      = false,
-    chams_rb_speed     = 0.25,   -- ciclos por segundo
+    chams_rb_speed     = 0.25,
     chams_team_check   = false,
     chams_enemies_only = false,
     -- v8.7: Radar
     radar_enabled    = false,
-    radar_size       = 180,                          -- px
-    radar_zoom       = 1.0,                          -- multiplicador (2 = metade do alcance)
-    radar_range      = 200,                          -- studs na borda com zoom 1x
-    radar_circular   = true,                         -- false = quadrado
+    radar_size       = 180,
+    radar_zoom       = 1.0,
+    radar_range      = 200,
+    radar_circular   = true,
     radar_bg         = Color3.fromRGB(10,10,10),
-    radar_bg_op      = 0.6,                          -- opacidade do fundo (0-1)
-    radar_bg_clear   = false,                        -- fundo totalmente transparente
-    radar_dot_op     = 1.0,                          -- opacidade dos pontos/textos
+    radar_bg_op      = 0.6,
+    radar_bg_clear   = false,
+    radar_dot_op     = 1.0,
     radar_enemy      = Color3.fromRGB(220,30,30),
     radar_ally       = Color3.fromRGB(60,200,90),
     radar_self       = Color3.fromRGB(255,255,255),
-    radar_rotate     = true,                         -- gira com a câmera (frente = topo)
+    radar_rotate     = true,
     radar_names      = true,
     radar_dist       = true,
     radar_height     = true,
-    radar_height_thr = 6,                            -- studs de diferença p/ mostrar ▲▼
+    radar_height_thr = 6,
     radar_dir        = true,
     radar_show_allies= true,
-    radar_clamp      = true,                         -- fora do alcance: fixa na borda
-    -- v8.3+: teclas de toggle do painel
-    toggle_keys = { Enum.KeyCode.RightShift },  -- lista de teclas ativas
-    -- v8.8: teclas de toggle do aimbot (liga/desliga sem abrir o painel)
+    radar_clamp      = true,
+    -- teclas de toggle do painel
+    toggle_keys = { Enum.KeyCode.RightShift },
+    -- v8.8/v8.9: teclas de toggle do aimbot (liga/desliga sem abrir o painel)
     aim_toggle_keys = { Enum.KeyCode.F },
+    -- v8.9: indicador ON/OFF na tela ao usar a tecla de toggle do aimbot
+    aim_toggle_hud  = true,
 }
 
 -- ── TEMA ─────────────────────────────────────────────────────
@@ -162,8 +166,6 @@ local function save_theme()
 end
 
 -- ── ESP UNIVERSAL ─────────────────────────────────────────────
--- cobertura máxima com fallback em cascata para qualquer jogo roblox
-
 local esp_pool = {}
 
 local function w2s(pos)
@@ -182,9 +184,7 @@ local function new_draw(t, props)
 end
 
 -- ── BOUNDING BOX UNIVERSAL ────────────────────────────────────
--- tenta 3 métodos em cascata; sempre retorna top_world, bot_world, anchor_world
 local function get_char_bounds(char)
-    -- método 1: GetBoundingBox() — funciona em qualquer char com BaseParts
     local ok, cf, sz = pcall(function() return char:GetBoundingBox() end)
     if ok and cf and sz and sz.Magnitude > 0.1 then
         local half = sz.Y / 2
@@ -193,7 +193,6 @@ local function get_char_bounds(char)
                cf.Position
     end
 
-    -- método 2: HumanoidRootPart com offset estimado por Humanoid
     local root = get_root(char)
     local hum  = get_hum(char)
     if root then
@@ -205,7 +204,6 @@ local function get_char_bounds(char)
                root.Position
     end
 
-    -- método 3: varrer todas as BaseParts e calcular AABB manual
     local min_y, max_y = math.huge, -math.huge
     local sum, cnt = Vector3.zero, 0
     for _, p in ipairs(char:GetDescendants()) do
@@ -228,23 +226,19 @@ local function get_char_bounds(char)
 end
 
 -- ── HEALTH UNIVERSAL ──────────────────────────────────────────
--- retorna ratio 0-1; nil = desconhecido (mostra barra cinza)
--- nomes comuns de atributo de HP em jogos customizados
 local HP_ATTR_NAMES  = {"Health","HP","Vida","hp","vida","health","hp_atual","currenthp","Hp"}
 local HP_VALUE_NAMES = {"Health","HP","Vida","hp","vida","health","CurrentHealth","MaxHealth",
                         "Hp","HpValue","HealthValue","hp_value","hp_atual"}
 
-local hp_cache = {}   -- [pl] = { ratio, method }
+local hp_cache = {}
 
 local function resolve_hp(pl, char, hum)
-    -- método 1: Humanoid padrão (cobre a maioria dos jogos)
     if hum and hum.MaxHealth and hum.MaxHealth > 0 then
         local r = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
         hp_cache[pl] = {r=r, m=1}
         return r
     end
 
-    -- método 2: Attribute no char (jogos modernos usam :SetAttribute)
     for _, name in ipairs(HP_ATTR_NAMES) do
         local cur = pcall(function() return char:GetAttribute(name) end) and char:GetAttribute(name)
         if type(cur) == "number" and cur >= 0 then
@@ -259,9 +253,8 @@ local function resolve_hp(pl, char, hum)
         end
     end
 
-    -- método 3: varrer descendentes por IntValue/NumberValue com nome conhecido
     for _, name in ipairs(HP_VALUE_NAMES) do
-        local v = char:FindFirstChild(name, true)   -- recursive
+        local v = char:FindFirstChild(name, true)
         if v and (v:IsA("IntValue") or v:IsA("NumberValue")) then
             local cur = v.Value
             local max_v = 100
@@ -280,7 +273,6 @@ local function resolve_hp(pl, char, hum)
         end
     end
 
-    -- método 4: Arsenal-style DamageScr com SpawnedTick reset
     local dmg_scr = char:FindFirstChild("DamageScr")
     local dmg_val = dmg_scr and dmg_scr:FindFirstChild("Damage")
     if dmg_val and (dmg_val:IsA("IntValue") or dmg_val:IsA("NumberValue")) then
@@ -295,13 +287,11 @@ local function resolve_hp(pl, char, hum)
         return r
     end
 
-    -- nenhum método funcionou — retorna nil (barra cinza)
     hp_cache[pl] = {r=nil, m=0}
     return nil
 end
 
 -- ── CHAR ALIVE CHECK UNIVERSAL ───────────────────────────────
--- verifica se o personagem está vivo sem depender só de Humanoid
 local function char_is_alive(char, hum)
     if not char then return false end
     if hum then
@@ -501,8 +491,8 @@ local function update_fov_circle()
 end
 
 -- ── AIM STATE ─────────────────────────────────────────────────
-local aim_last_sp = nil   -- última screen pos do target (para prediction)
-local aim_last_t  = 0     -- tick do último frame com target válido
+local aim_last_sp = nil
+local aim_last_t  = 0
 
 local function get_aim_target()
     local vp      = cam.ViewportSize
@@ -529,17 +519,14 @@ local function get_aim_target()
 end
 
 -- ── CHAMS (Highlight) ─────────────────────────────────────────
--- Orientado a eventos: com o Chams desligado NADA roda (sem conexões, sem loops).
--- Ligado: 1 loop leve a cada 0,15s (morte + limite de highlights) e, só com
--- Rainbow ligado, 1 Heartbeat limitado a 30 Hz.
-local MAX_HIGHLIGHTS = 31   -- limite do Roblox: acima disso o motor não desenha
+local MAX_HIGHLIGHTS = 31
 
 local Chams = {
     on      = false,
-    hl      = {},   -- [Player] = Highlight
-    ally    = {},   -- [Player] = true se o último estilo aplicado foi o de aliado
-    pconns  = {},   -- [Player] = { conexões do jogador }
-    gconns  = {},   -- conexões globais (PlayerAdded / PlayerRemoving / Team)
+    hl      = {},
+    ally    = {},
+    pconns  = {},
+    gconns  = {},
     folder  = nil,
     rb_conn = nil,
     loop_id = 0,
@@ -555,7 +542,7 @@ local function chams_folder()
         pcall(function() f.Parent = lp:FindFirstChildOfClass("PlayerGui") end)
     end
     Chams.folder = f
-    guis[#guis+1] = f          -- o destruct também limpa por aqui
+    guis[#guis+1] = f
     return f
 end
 
@@ -570,7 +557,7 @@ local function chams_style(pl, h)
     if ally then
         h.FillColor    = cfg.chams_ally
         h.OutlineColor = cfg.chams_ally
-    elseif not cfg.chams_rainbow then      -- com Rainbow quem pinta é o Heartbeat
+    elseif not cfg.chams_rainbow then
         h.FillColor    = cfg.chams_fill
         h.OutlineColor = cfg.chams_outline
     end
@@ -606,13 +593,9 @@ local function chams_refresh_all()
     for _, pl in ipairs(Players:GetPlayers()) do chams_apply(pl) end
 end
 
--- morte + limite de 31 highlights + re-apply quando char muda (Arsenal e jogos similares)
--- v8.4: full-scan universal — garante cobertura em qualquer experiência,
---       inclusive jogos com spawn lento, chars customizados ou CharacterAdded perdido
 local function chams_maintain()
     local count = 0
 
-    -- ── passo 1: mantém e valida highlights já existentes ────────
     for pl, h in pairs(Chams.hl) do
         local char = pl.Character
 
@@ -638,7 +621,6 @@ local function chams_maintain()
         end
     end
 
-    -- ── passo 2: full-scan — cobre players sem highlight ainda ───
     for _, pl in ipairs(Players:GetPlayers()) do
         if pl == lp then continue end
         if Chams.hl[pl] then continue end
@@ -668,7 +650,6 @@ end
 local function chams_hook(pl)
     if pl == lp or Chams.pconns[pl] then return end
     Chams.pconns[pl] = {
-        -- v8.5: aguarda o char estar pronto antes de aplicar
         pl.CharacterAdded:Connect(function(char)
             local ok = pcall(function()
                 char:WaitForChild("HumanoidRootPart", 4)
@@ -678,7 +659,6 @@ local function chams_hook(pl)
             end
             if Chams.on then chams_apply(pl) end
         end),
-        -- v8.5: desabilita o highlight mas mantém o objeto pra reusar no respawn
         pl.CharacterRemoving:Connect(function()
             local h = Chams.hl[pl]
             if h then h.Adornee = nil; h.Enabled = false end
@@ -699,7 +679,6 @@ local function chams_unhook(pl)
     Chams.ally[pl] = nil
 end
 
--- Heartbeat do Rainbow só existe enquanto Chams E Rainbow estão ligados
 local function chams_sync_rainbow()
     local want = Chams.on and cfg.chams_rainbow
     if want and not Chams.rb_conn then
@@ -942,9 +921,7 @@ local function sec(parent, text)
     }, f), "TextColor3")
 end
 
--- v8.7: toggles que controlam o mesmo valor em abas diferentes compartilham uma `key`.
--- Clicar em um atualiza o visual de todos os outros (sem disparar o callback de novo).
--- toggle_set(key, v) faz o mesmo por código.
+-- v8.7: toggles que controlam o mesmo valor compartilham uma `key`
 local toggle_reg = {}
 local function toggle_set(key, v)
     for _, setter in ipairs(toggle_reg[key] or {}) do setter(v) end
@@ -1142,8 +1119,6 @@ local function hex3(c)
         math.floor(c.R*255+0.5), math.floor(c.G*255+0.5), math.floor(c.B*255+0.5))
 end
 
--- seletor RGB: prévia + 3 barras com gradiente (cada barra mostra o resultado
--- de mexer naquele canal com os outros dois fixos)
 local function make_rgb_picker(parent, title, init, on_change)
     local r, g, b = init.R, init.G, init.B
 
@@ -1191,15 +1166,67 @@ local function make_rgb_picker(parent, title, init, on_change)
         function(t_) b = t_; changed() end)
 end
 
--- ── INVENTORY VIEWER ──────────────────────────────────────────
--- Três camadas, sem acoplamento entre elas:
---   1) COLETA  inv_collect(pl)  — lê Tools/containers de UM jogador (sem UI, sem estado)
---   2) ESTADO  hooks por evento só marcam o jogador como "sujo"; nada é lido sem necessidade
---   3) UI      cards reutilizáveis; só atualiza o que mudou e só com a aba visível
--- Nota: o Roblox só replica o Backpack para o próprio dono. De outros jogadores o item
--- EQUIPADO (Tool dentro do Character) sempre aparece; o resto depende do jogo replicar.
--- Desligado = zero conexões e zero loops.
+-- ── v8.9: HUD DE STATUS DO AIMBOT (aparece ao pressionar a tecla de toggle) ──
+-- ScreenGui próprio, DisplayOrder 9998, aparece por 1.5s e some com fade.
+-- Mostra "AIMBOT ON" (verde) ou "AIMBOT OFF" (vermelho) no canto superior da tela.
+local aim_hud_sg = mi("ScreenGui", {
+    Name=GUI_NAME.."_ah", ResetOnSpawn=false, IgnoreGuiInset=true,
+    ZIndexBehavior=Enum.ZIndexBehavior.Sibling, DisplayOrder=9998,
+}, lp:WaitForChild("PlayerGui"))
 
+local aim_hud_frame = mi("Frame", {
+    AnchorPoint=Vector2.new(0.5,0), Position=UDim2.new(0.5,0,0,18),
+    Size=UDim2.fromOffset(160,34), BackgroundColor3=Color3.fromRGB(12,12,12),
+    BackgroundTransparency=1, BorderSizePixel=0,
+}, aim_hud_sg)
+mi("UICorner", {CornerRadius=UDim.new(0,8)}, aim_hud_frame)
+local aim_hud_stroke = mi("UIStroke", {Color=Color3.fromRGB(50,220,80), Thickness=1.5, Transparency=1}, aim_hud_frame)
+
+local aim_hud_lbl = mi("TextLabel", {
+    Size=UDim2.new(1,0,1,0), BackgroundTransparency=1,
+    Text="AIMBOT ON", TextColor3=Color3.fromRGB(50,220,80),
+    TextTransparency=1, TextSize=14, Font=Enum.Font.GothamBold,
+    TextXAlignment=Enum.TextXAlignment.Center,
+}, aim_hud_frame)
+
+local aim_hud_tween_id = 0
+local function show_aim_hud(is_on)
+    if not cfg.aim_toggle_hud then return end
+    aim_hud_tween_id += 1
+    local my = aim_hud_tween_id
+
+    local col    = is_on and Color3.fromRGB(50,220,80) or Color3.fromRGB(220,60,60)
+    local txt    = is_on and "● AIMBOT ON" or "○ AIMBOT OFF"
+    local bg_col = is_on and Color3.fromRGB(8,22,8) or Color3.fromRGB(22,8,8)
+
+    aim_hud_lbl.Text        = txt
+    aim_hud_lbl.TextColor3  = col
+    aim_hud_stroke.Color    = col
+    aim_hud_frame.BackgroundColor3 = bg_col
+
+    -- fade in
+    TweenService:Create(aim_hud_frame, TweenInfo.new(0.18), {BackgroundTransparency=0.15}):Play()
+    TweenService:Create(aim_hud_lbl,   TweenInfo.new(0.18), {TextTransparency=0}):Play()
+    TweenService:Create(aim_hud_stroke,TweenInfo.new(0.18), {Transparency=0.3}):Play()
+
+    -- hold e fade out
+    task.delay(1.4, function()
+        if aim_hud_tween_id ~= my then return end
+        TweenService:Create(aim_hud_frame, TweenInfo.new(0.35), {BackgroundTransparency=1}):Play()
+        TweenService:Create(aim_hud_lbl,   TweenInfo.new(0.35), {TextTransparency=1}):Play()
+        TweenService:Create(aim_hud_stroke,TweenInfo.new(0.35), {Transparency=1}):Play()
+    end)
+end
+
+cleanups[#cleanups+1] = function()
+    -- esconde o HUD ao destruir
+    if aim_hud_frame then
+        pcall(function() aim_hud_frame.BackgroundTransparency = 1 end)
+        pcall(function() aim_hud_lbl.TextTransparency = 1 end)
+    end
+end
+
+-- ── INVENTORY VIEWER ──────────────────────────────────────────
 local INV_CUSTOM_NAMES = {"Inventory","Items","Loadout","Weapons","Gear","Inv"}
 local INV_CUSTOM_SET   = {}
 for _, n in ipairs(INV_CUSTOM_NAMES) do INV_CUSTOM_SET[n] = true end
@@ -1210,19 +1237,18 @@ local Inv = {
     on          = false,
     loop_id     = 0,
     max_players = 15,
-    list        = nil,   -- Frame que recebe os cards (criado junto com a página)
-    status      = nil,   -- TextLabel de estado ("desativado", "ninguém no servidor")
-    hooks       = {},    -- [Player] = { conns = {}, watched = { [Instance] = {conns} } }
-    data        = {},    -- [Player] = { list, total, equipped, sig }
-    cards       = {},    -- [Player] = card (UI)
-    expanded    = {},    -- [Player] = bool
-    dirty       = {},    -- [Player] = true quando algo mudou desde a última leitura
-    dist        = {},    -- [Player] = distância em studs
-    shown       = {},    -- [Player] = true se está entre os N mais próximos
-    gconns      = {},    -- PlayerAdded / PlayerRemoving
+    list        = nil,
+    status      = nil,
+    hooks       = {},
+    data        = {},
+    cards       = {},
+    expanded    = {},
+    dirty       = {},
+    dist        = {},
+    shown       = {},
+    gconns      = {},
 }
 
--- ── 1) COLETA ────────────────────────────────────────────────
 local function inv_qty_of(inst)
     for _, a in ipairs(INV_QTY_ATTRS) do
         local v = inst:GetAttribute(a)
@@ -1231,7 +1257,6 @@ local function inv_qty_of(inst)
     return 1
 end
 
--- retorna list (itens agrupados por nome), total, nome do equipado, assinatura
 local function inv_collect(pl)
     local by_name, list = {}, {}
     local total, equipped = 0, nil
@@ -1261,10 +1286,10 @@ local function inv_collect(pl)
     end
 
     local char = pl.Character
-    if char then scan(char, true, false) end                 -- equipado
+    if char then scan(char, true, false) end
     local bp = pl:FindFirstChildOfClass("Backpack")
-    if bp then scan(bp, false, false) end                    -- mochila (se replicada)
-    for _, name in ipairs(INV_CUSTOM_NAMES) do               -- inventários customizados
+    if bp then scan(bp, false, false) end
+    for _, name in ipairs(INV_CUSTOM_NAMES) do
         local f = pl:FindFirstChild(name) or (char and char:FindFirstChild(name))
         if f and not f:IsA("BasePart") and not f:IsA("Tool") then scan(f, false, true) end
     end
@@ -1281,7 +1306,6 @@ local function inv_collect(pl)
     return list, total, equipped, table.concat(parts, ";")
 end
 
--- ── 3) UI ────────────────────────────────────────────────────
 local function inv_make_row(parent)
     local row = mi("Frame", {
         Size=UDim2.new(1,0,0,INV_ROW_H),
@@ -1327,7 +1351,6 @@ local function inv_make_row(parent)
     return {row=row, stroke=stroke, letter=letter, img=img, name=name, qty=qty, tag=tag}
 end
 
--- reaproveita as linhas existentes: só muda propriedades, não recria instâncias
 local function inv_render_items(pl)
     local card, d = Inv.cards[pl], Inv.data[pl]
     if not card or not d then return end
@@ -1433,7 +1456,7 @@ local function inv_ensure_card(pl)
         arrow.Text       = v and "-" or "+"
         if v then
             if card.stale then inv_render_items(pl) end
-            Inv.dirty[pl] = true            -- pega o estado mais recente ao abrir
+            Inv.dirty[pl] = true
         end
     end
     head.MouseButton1Click:Connect(function() card.set_expanded(not Inv.expanded[pl]) end)
@@ -1450,12 +1473,11 @@ local function inv_refresh_data(pl)
     if card.eq_lbl.Text ~= eq_txt then card.eq_lbl.Text = eq_txt end
     inv_set_info(pl)
 
-    if not old or old.sig ~= sig then                 -- só mexe nas linhas se mudou de fato
+    if not old or old.sig ~= sig then
         if Inv.expanded[pl] then inv_render_items(pl) else card.stale = true end
     end
 end
 
--- ── 2) ESTADO / EVENTOS ──────────────────────────────────────
 local function inv_mark(pl) Inv.dirty[pl] = true end
 
 local function inv_watch(pl, inst)
@@ -1467,11 +1489,10 @@ local function inv_watch(pl, inst)
     }
 end
 
--- varre os containers atuais do jogador; só roda em eventos de estrutura
 local function inv_rewatch(pl)
     local h = Inv.hooks[pl]
     if not h then return end
-    for inst, cs in pairs(h.watched) do               -- descarta containers destruídos
+    for inst, cs in pairs(h.watched) do
         if not inst.Parent then
             for _, c in ipairs(cs) do pcall(function() c:Disconnect() end) end
             h.watched[inst] = nil
@@ -1514,7 +1535,6 @@ local function inv_unhook(pl)
     Inv.dist[pl], Inv.shown[pl] = nil, nil
 end
 
--- distância + ordenação; só cria/mostra card para os N mais próximos
 local function inv_update_order()
     local lr     = get_root(lp.Character)
     local origin = lr and lr.Position or cam.CFrame.Position
@@ -1538,7 +1558,7 @@ local function inv_update_order()
             if card.root.LayoutOrder ~= rank then card.root.LayoutOrder = rank end
             if not card.root.Visible then
                 card.root.Visible = true
-                Inv.dirty[pl] = true                  -- acabou de entrar no top-N: lê agora
+                Inv.dirty[pl] = true
             end
             inv_set_info(pl)
         else
@@ -1573,10 +1593,9 @@ local function inv_start_loop()
         while Inv.on and Inv.loop_id == id do
             task.wait(0.25)
             n += 1
-            -- com a aba fechada nada é lido: os eventos só acumulam "sujo"
             if inv_ui_visible() then
-                if n % 2 == 0 then inv_update_order() end          -- 0,5s: distância/ordem
-                if n % 12 == 0 then                                -- 3s: quantidade por atributo
+                if n % 2 == 0 then inv_update_order() end
+                if n % 12 == 0 then
                     for pl, v in pairs(Inv.expanded) do
                         if v then Inv.dirty[pl] = true end
                     end
@@ -1632,7 +1651,7 @@ do
     make_btn(p, "Expandir todos",  Color3.fromRGB(25,25,25), function() inv_set_all(true)  end)
     make_btn(p, "Recolher todos",  Color3.fromRGB(25,25,25), function() inv_set_all(false) end)
 
-    local hint = mi("TextLabel", {
+    mi("TextLabel", {
         Size=UDim2.new(1,0,0,44), BackgroundTransparency=1,
         Text="O Roblox só replica o Backpack para o dono. De outros jogadores o item EQUIPADO sempre aparece; o resto só se o jogo replicar.",
         TextColor3=cfg.ui_sub, TextSize=10, Font=Enum.Font.Gotham,
@@ -1679,7 +1698,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v8.7")
+    info_row(p, "Versão GUI", "v8.9")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     local function tgl_keys_str()
@@ -1707,17 +1726,14 @@ do
             TextSize=11, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right,
         }, row)
     end
-    -- função global para atualizar o label quando as teclas mudarem
     getgenv().TC_UPDATE_TOGGLE_LABEL = function()
         if abrir_row_lbl and abrir_row_lbl.Parent then
             abrir_row_lbl.Text = tgl_keys_str()
         end
     end
     sec(p, "QUICK TOGGLES")
-    -- v8.7: cada toggle abaixo divide `key` com o equivalente da outra aba
     make_toggle(p, "ESP",    false, function(v) cfg.esp_enabled=v end, "esp")
     make_toggle(p, "Aimbot", false, function(v) cfg.aim_enabled=v update_fov_circle() end, "aim")
-    -- "Team Check (ESP + Aimbot)" liga/desliga os dois de uma vez e reflete os dois
     make_toggle(p, "Team Check (ESP + Aimbot)", false, function(v)
         cfg.teamcheck = v; cfg.aim_teamcheck = v
         toggle_set("esp_team", v)
@@ -1807,17 +1823,14 @@ do
     end, "aim_team")
     make_toggle(p, "Prediction",    true,  function(v) cfg.aim_predict=v end)
     make_slider(p, "FOV (px)",    20, 500, 120, "%d",   function(v) cfg.aim_fov=v update_fov_circle() end)
-    -- suavidade: 100 = instantâneo, 1 = muito suave. default 85
     make_slider(p, "Suavidade %", 1, 100,  85, "%d%%",  function(v) cfg.aim_smooth=v/100 end)
-    -- curva de aceleração: 10=snap puro, 90=quase linear. default 60
     make_slider(p, "Aceleração",  10, 90,  60, "%d",    function(v) cfg.aim_accel=v/100 end)
     sec(p, "ALVO")
     for _, part in ipairs({"Head","HumanoidRootPart","Torso"}) do
         make_btn(p, "Alvo: "..part, Color3.fromRGB(25,25,25), function() cfg.aim_part=part end)
     end
 
-    sec(p, "BOTÃO DE ATIVAR")
-    -- label que mostra o botão atual
+    sec(p, "BOTÃO DE ATIVAR (segurar para mirar)")
     local key_lbl_row = mi("Frame", {
         Size=UDim2.new(1,0,0,30),
         BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
@@ -1895,11 +1908,15 @@ do
             if cfg.aim_key ~= opt.val then tw(btn,{BackgroundTransparency=0},0.1) end
         end)
     end
-    -- destaca o default (MB2)
     select_key(KEY_OPTIONS[1])
 
-    -- ── v8.8: TECLA DE TOGGLE DO AIMBOT (liga/desliga sem abrir o painel) ──
-    sec(p, "TECLA DE LIGA/DESLIGA (SEM ABRIR O PAINEL)")
+    -- ── v8.9: TECLA DE TOGGLE DO AIMBOT (liga/desliga sem abrir o painel) ──
+    sec(p, "TECLA DE TOGGLE (liga/desliga o aimbot sem abrir o painel)")
+
+    -- toggle de HUD de feedback
+    make_toggle(p, "Mostrar indicador ON/OFF na tela", true, function(v)
+        cfg.aim_toggle_hud = v
+    end)
 
     local aimtgl_lbl_row = mi("Frame", {
         Size=UDim2.new(1,0,0,30),
@@ -1917,23 +1934,29 @@ do
         TextSize=11, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right,
     }, aimtgl_lbl_row)
 
-    -- lista de teclas disponíveis pro toggle do aimbot (multi-select: pode combinar)
     local AIM_TOGGLE_KEY_OPTIONS = {
         { label="F",            val=Enum.KeyCode.F },
         { label="G",            val=Enum.KeyCode.G },
+        { label="H",            val=Enum.KeyCode.H },
+        { label="J",            val=Enum.KeyCode.J },
         { label="C",            val=Enum.KeyCode.C },
         { label="V",            val=Enum.KeyCode.V },
         { label="T",            val=Enum.KeyCode.T },
         { label="B",            val=Enum.KeyCode.B },
+        { label="N",            val=Enum.KeyCode.N },
+        { label="M",            val=Enum.KeyCode.M },
         { label="Tab",          val=Enum.KeyCode.Tab },
         { label="LeftControl",  val=Enum.KeyCode.LeftControl },
         { label="LeftShift",    val=Enum.KeyCode.LeftShift },
         { label="CapsLock",     val=Enum.KeyCode.CapsLock },
-        { label="MouseButton4", val=Enum.KeyCode.ButtonX },  -- fallback visual; mouse btn tratado à parte
         { label="F5",           val=Enum.KeyCode.F5 },
         { label="F6",           val=Enum.KeyCode.F6 },
+        { label="F7",           val=Enum.KeyCode.F7 },
+        { label="F8",           val=Enum.KeyCode.F8 },
         { label="Insert",       val=Enum.KeyCode.Insert },
         { label="Delete",       val=Enum.KeyCode.Delete },
+        { label="End",          val=Enum.KeyCode.End },
+        { label="PageDown",     val=Enum.KeyCode.PageDown },
     }
 
     local function refresh_aimtgl_label()
@@ -1943,7 +1966,7 @@ do
                 if opt.val == kc then names[#names+1] = opt.label; break end
             end
         end
-        aimtgl_cur_lbl.Text = #names > 0 and table.concat(names, " + ") or "(nenhuma)"
+        aimtgl_cur_lbl.Text = #names > 0 and table.concat(names, " / ") or "(nenhuma)"
     end
 
     local aimtgl_key_btns = {}
@@ -1981,6 +2004,13 @@ do
         refresh_aimtgl_label()
     end
 
+    -- botão para limpar todas as teclas de toggle do aimbot
+    make_btn(p, "Limpar todas as teclas de toggle", Color3.fromRGB(25,25,25), function()
+        table.clear(cfg.aim_toggle_keys)
+        for _, entry in ipairs(aimtgl_key_btns) do set_aimtgl_key_visual(entry) end
+        refresh_aimtgl_label()
+    end)
+
     local aimtgl_grid = mi("Frame", {
         Size=UDim2.new(1,0,0,0), BackgroundTransparency=1,
         AutomaticSize=Enum.AutomaticSize.Y,
@@ -2014,8 +2044,8 @@ do
     refresh_aimtgl_label()
 
     mi("TextLabel", {
-        Size=UDim2.new(1,0,0,28), BackgroundTransparency=1,
-        Text="Aperte a tecla (ou combinação) a qualquer momento, painel aberto ou fechado, pra ligar/desligar o aimbot.",
+        Size=UDim2.new(1,0,0,30), BackgroundTransparency=1,
+        Text="Clique na tecla para selecioná-la ou desmarcá-la. Pode combinar várias. Funciona com o painel aberto ou fechado.",
         TextColor3=cfg.ui_sub, TextSize=10, Font=Enum.Font.Gotham,
         TextWrapped=true, TextXAlignment=Enum.TextXAlignment.Left,
         TextYAlignment=Enum.TextYAlignment.Top,
@@ -2072,8 +2102,7 @@ do
         end
     end))
 
-    -- ── TECLA DE TOGGLE ──────────────────────────────────────
-    sec(p, "TECLA DE TOGGLE")
+    sec(p, "TECLA DE TOGGLE DO PAINEL")
 
     local tgl_lbl_row = mi("Frame", {
         Size=UDim2.new(1,0,0,30),
@@ -2091,7 +2120,6 @@ do
         TextSize=11, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right,
     }, tgl_lbl_row)
 
-    -- opções de tecla disponíveis (multi-select: pode combinar várias)
     local TOGGLE_KEY_OPTIONS = {
         { label="RightShift",   val=Enum.KeyCode.RightShift },
         { label="LeftAlt",      val=Enum.KeyCode.LeftAlt },
@@ -2117,7 +2145,7 @@ do
                 if opt.val == kc then names[#names+1] = opt.label; break end
             end
         end
-        tgl_cur_lbl.Text = #names > 0 and table.concat(names, " + ") or "(nenhuma)"
+        tgl_cur_lbl.Text = #names > 0 and table.concat(names, " / ") or "(nenhuma)"
     end
 
     local tgl_key_btns = {}
@@ -2186,7 +2214,6 @@ do
             if not is_tgl_active(opt.val) then tw(btn,{BackgroundTransparency=0},0.1) end
         end)
     end
-    -- destaca o default (RightShift)
     for _, entry in ipairs(tgl_key_btns) do set_tgl_key_visual(entry) end
 
     sec(p, "MISC")
@@ -2626,10 +2653,10 @@ conn("toggle_key", UserInputService.InputBegan:Connect(function(inp)
     end
 end))
 
--- ── v8.8: TOGGLE DO AIMBOT POR TECLA DEDICADA ──────────────────
--- liga/desliga cfg.aim_enabled direto, sem abrir o painel e sem mexer nas toggles.
--- sincroniza com os toggles "Aimbot" (Início + aba Aimbot) via toggle_set("aim", v)
--- pra manter o visual do painel coerente se o usuário abrir depois.
+-- ── v8.9: TOGGLE DO AIMBOT POR TECLA DEDICADA ──────────────────
+-- Liga/desliga cfg.aim_enabled sem abrir o painel.
+-- Sincroniza o visual dos toggles "Aimbot" via toggle_set("aim", v).
+-- Exibe HUD de feedback ON/OFF na tela (desligável pelo toggle na aba Aimbot).
 local last_aim_toggle = 0
 local function try_aim_toggle()
     if UserInputService:GetFocusedTextBox() then return end
@@ -2638,7 +2665,10 @@ local function try_aim_toggle()
     last_aim_toggle = now
     cfg.aim_enabled = not cfg.aim_enabled
     update_fov_circle()
+    -- sincroniza o visual de TODOS os toggles "Aimbot" do painel
     toggle_set("aim", cfg.aim_enabled)
+    -- mostra HUD de feedback
+    show_aim_hud(cfg.aim_enabled)
 end
 
 conn("aim_toggle_key", UserInputService.InputBegan:Connect(function(inp)
@@ -2658,16 +2688,17 @@ RunService:BindToRenderStep(STEP_NAME, Enum.RenderPriority.Last.Value + 1, funct
     prev_toggle_down = down
 
     if gui_open and main.Visible then cursor_hold() else cursor_release() end
+
+    -- atualiza posição do cursor customizado todo frame
+    if cur_root.Visible then
+        local m = UserInputService:GetMouseLocation()
+        cur_root.Position = UDim2.fromOffset(m.X, m.Y)
+    end
 end)
 conn("cursor_step", {Disconnect = function() RunService:UnbindFromRenderStep(STEP_NAME) end})
 
 -- ── RADAR PLAYER ──────────────────────────────────────────────
--- ScreenGui próprio (DisplayOrder 10, acima do painel), pontos em Frames reaproveitados
--- por jogador. Desligado = Visible=false e update_radar() retorna na primeira linha.
--- Projeção: rel = pos_alvo - minha_pos; x = rel·right, y = rel·forward (frente = topo).
--- Com "Girar com a câmera" desligado, o norte (-Z) fica no topo.
--- Arraste o radar com o painel aberto para mover.
-local radar_update = function() end   -- substituído abaixo; o loop principal chama por aqui
+local radar_update = function() end
 
 do
     local RADAR_DIR_LEN = 9
@@ -2691,7 +2722,6 @@ do
     local corner = mi("UICorner", {CornerRadius=UDim.new(1,0)}, rf)
     reg(mi("UIStroke", {Color=cfg.ui_accent, Thickness=1.5, Transparency=0.2}, rf), "Color")
 
-    -- guias: anel intermediário + cruz
     local ring = mi("Frame", {
         AnchorPoint=Vector2.new(0.5,0.5), Position=UDim2.new(0.5,0,0.5,0),
         Size=UDim2.new(0.5,0,0.5,0), BackgroundTransparency=1, BorderSizePixel=0,
@@ -2709,7 +2739,6 @@ do
         BackgroundTransparency=0.7, BorderSizePixel=0,
     }, rf)
 
-    -- ícone central (você) + direção da câmera
     local self_dot = mi("Frame", {
         AnchorPoint=Vector2.new(0.5,0.5), Position=UDim2.new(0.5,0,0.5,0),
         Size=UDim2.fromOffset(8,8), BackgroundColor3=cfg.radar_self,
@@ -2730,7 +2759,6 @@ do
         ring_corner.CornerRadius = cfg.radar_circular and UDim.new(1,0) or UDim.new(0,4)
         self_dot.BackgroundColor3  = cfg.radar_self
         self_line.BackgroundColor3 = cfg.radar_self
-        -- mantém o radar dentro da tela depois de redimensionar
         local vp = cam.ViewportSize
         local pos = rf.Position
         rf.Position = UDim2.fromOffset(
@@ -2738,7 +2766,6 @@ do
             math.clamp(pos.Y.Offset, 0, math.max(vp.Y - S, 0)))
     end
 
-    -- ── pool de pontos ───────────────────────────────────────
     local function alloc(pl)
         local e = {}
         e.dot = mi("Frame", {
@@ -2781,7 +2808,6 @@ do
         if not v then for _, e in pairs(pool) do hide(e) end end
     end
 
-    -- ── update (chamado todo frame pelo loop principal) ──────
     radar_update = function()
         if not cfg.radar_enabled then return end
 
@@ -2795,7 +2821,7 @@ do
         if cfg.radar_rotate then
             local l = cam.CFrame.LookVector
             fwd = Vector3.new(l.X, 0, l.Z)
-            if fwd.Magnitude < 0.05 then          -- olhando pra cima/baixo: usa o UpVector
+            if fwd.Magnitude < 0.05 then
                 local u = cam.CFrame.UpVector
                 fwd = Vector3.new(u.X, 0, u.Z)
             end
@@ -2809,7 +2835,6 @@ do
         local scale  = lim / eff
         local dot_t  = 1 - cfg.radar_dot_op
 
-        -- ícone central: aponta para onde a câmera olha
         do
             local cl = cam.CFrame.LookVector
             local a  = math.atan2(cl:Dot(right), cl:Dot(fwd))
@@ -2863,7 +2888,6 @@ do
             e.dot.BackgroundTransparency = tr
             e.dot.Visible = true
 
-            -- direção para onde o jogador está olhando
             if cfg.radar_dir and not out then
                 local lv = root.CFrame.LookVector
                 local a  = math.atan2(lv:Dot(right), lv:Dot(fwd))
@@ -2877,7 +2901,6 @@ do
                 e.line.Visible = false
             end
 
-            -- nome e/ou distância (distância 3D real, atualizada todo frame)
             local txt = ""
             if cfg.radar_names then txt = pl.DisplayName end
             if cfg.radar_dist then
@@ -2892,7 +2915,6 @@ do
                 e.name.Visible = false
             end
 
-            -- indicador de altura: ▲ acima de você, ▼ abaixo
             if cfg.radar_height and math.abs(rel.Y) > cfg.radar_height_thr then
                 e.hgt.Text = rel.Y > 0 and "▲" or "▼"
                 e.hgt.Position = UDim2.fromOffset(cx + 8, cy - 5)
@@ -2905,7 +2927,6 @@ do
         end
     end
 
-    -- ── arrastar (só com o painel aberto) ────────────────────
     do
         local drag, ds, fs = false, nil, nil
         conn("rad_db", rf.InputBegan:Connect(function(inp)
@@ -2930,7 +2951,6 @@ do
 
     cleanups[#cleanups+1] = function() set_enabled(false) end
 
-    -- ── PAGE: RADAR ──────────────────────────────────────────
     local p = pages["Radar"]
     sec(p, "RADAR")
     make_toggle(p, "Ativar Radar", false, function(v) set_enabled(v) end)
@@ -2995,8 +3015,6 @@ end
 -- ── MAIN LOOP ─────────────────────────────────────────────────
 local LOOP_NAME = "tc_loop_"..CONN_TAG
 RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, function()
-    -- ── AIMBOT ──────────────────────────────────────────────
-    -- verifica botão configurável: mouse button ou tecla
     local aim_held = false
     if cfg.aim_enabled and not gui_open then
         if cfg.aim_is_key then
@@ -3007,7 +3025,6 @@ RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, funct
     end
 
     if aim_held then
-
         local _, sp = get_aim_target()
         if sp then
             local vp     = cam.ViewportSize
@@ -3016,10 +3033,9 @@ RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, funct
             local dt     = math.clamp(now - aim_last_t, 0.001, 0.05)
             aim_last_t   = now
 
-            -- prediction: estima posição do alvo meio frame à frente
             local predicted = sp
             if cfg.aim_predict and aim_last_sp then
-                local vel   = (sp - aim_last_sp) / dt   -- px/s na tela
+                local vel   = (sp - aim_last_sp) / dt
                 predicted   = sp + vel * dt * 0.5
             end
             aim_last_sp = sp
@@ -3028,18 +3044,12 @@ RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, funct
             local dist  = delta.Magnitude
 
             if dist > 0.5 then
-                -- curva de aceleração: longe do centro = pulo maior; perto = suave
-                -- expoente cfg.aim_accel: 0.3=snap puro, 0.9=quase linear
                 local t_norm = math.clamp(dist / cfg.aim_fov, 0, 1)
                 local accel  = t_norm ^ cfg.aim_accel
-
                 local step = delta.Unit * (dist * cfg.aim_smooth * accel)
-
-                -- clamp anti-overshooting: nunca passa do alvo
                 if step.Magnitude > dist then
-                    step = delta   -- teletransporta direto se já está na última px
+                    step = delta
                 end
-
                 if mousemoverel then
                     mousemoverel(step.X, step.Y)
                 end
@@ -3049,7 +3059,6 @@ RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, funct
             aim_last_t  = tick()
         end
     else
-        -- reseta prediction quando solta o botão ou aim desligado
         aim_last_sp = nil
         aim_last_t  = tick()
     end
@@ -3078,7 +3087,6 @@ do
     bg.BorderSizePixel      = 0
     bg.Parent               = wg
 
-    -- "WELCOME"
     local wl = Instance.new("TextLabel")
     wl.Size               = UDim2.new(1,0,0,70)
     wl.Position           = UDim2.new(0,0,0.5,-85)
@@ -3091,7 +3099,6 @@ do
     wl.TextXAlignment     = Enum.TextXAlignment.Center
     wl.Parent             = bg
 
-    -- nome do jogador
     local nl = Instance.new("TextLabel")
     nl.Size               = UDim2.new(1,0,0,40)
     nl.Position           = UDim2.new(0,0,0.5,0)
@@ -3104,7 +3111,6 @@ do
     nl.TextXAlignment     = Enum.TextXAlignment.Center
     nl.Parent             = bg
 
-    -- linha decorativa sob o nome
     local line = Instance.new("Frame")
     line.Size                 = UDim2.new(0,0,0,2)
     line.Position             = UDim2.new(0.5,0,0.5,46)
@@ -3117,25 +3123,20 @@ do
     local ts   = TweenService
     local ease = TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
-    -- fade in fundo
     ts:Create(bg, TweenInfo.new(0.3), {BackgroundTransparency=0.45}):Play()
 
-    -- bounce no título
     wl.TextSize = 80
     ts:Create(wl, ease, {TextTransparency=0, TextSize=64}):Play()
 
-    -- nome aparece um pouco depois
     task.delay(0.18, function()
         ts:Create(nl, ease, {TextTransparency=0.1}):Play()
     end)
 
-    -- linha expande
     task.delay(0.3, function()
         ts:Create(line, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
             {Size=UDim2.new(0,220,0,2)}):Play()
     end)
 
-    -- hold 1.2s, então fade out e abre o painel
     task.delay(1.5, function()
         ts:Create(bg,   TweenInfo.new(0.35), {BackgroundTransparency=1}):Play()
         ts:Create(wl,   TweenInfo.new(0.35), {TextTransparency=1}):Play()
@@ -3150,7 +3151,6 @@ end
 -- ── ABERTURA ANIMADA ──────────────────────────────────────────
 main.Size     = UDim2.new(0,0,0,0)
 main.Position = UDim2.new(0.5,0,0.5,0)
--- abre logo depois do welcome
 task.delay(1.5, function()
     tw(main,
         {Size=UDim2.new(0,560,0,420), Position=UDim2.new(0.5,-280,0.5,-210)},
