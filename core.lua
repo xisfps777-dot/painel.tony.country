@@ -1,6 +1,7 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v8.6
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v8.7
 -- v8.3: chams_maintain detecta morte universal + re-apply no respawn + loop 0.15s
 -- v8.6: Inventory Viewer — aba Inventário (itens, ícone, equipado, quantidade, expandir/recolher, ordem por distância)
+-- v8.7: Radar Player (aba Radar) + toggles duplicados agora sincronizam entre abas
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -78,6 +79,7 @@ local cfg = {
     aim_part      = "Head",
     aim_teamcheck = false,
     aim_key       = Enum.UserInputType.MouseButton2,  -- v8.0: botão configurável
+    aim_is_key    = false,
     cam_fov       = 70,
     -- v8.2: Chams
     chams_enabled      = false,
@@ -90,6 +92,27 @@ local cfg = {
     chams_rb_speed     = 0.25,   -- ciclos por segundo
     chams_team_check   = false,
     chams_enemies_only = false,
+    -- v8.7: Radar
+    radar_enabled    = false,
+    radar_size       = 180,                          -- px
+    radar_zoom       = 1.0,                          -- multiplicador (2 = metade do alcance)
+    radar_range      = 200,                          -- studs na borda com zoom 1x
+    radar_circular   = true,                         -- false = quadrado
+    radar_bg         = Color3.fromRGB(10,10,10),
+    radar_bg_op      = 0.6,                          -- opacidade do fundo (0-1)
+    radar_bg_clear   = false,                        -- fundo totalmente transparente
+    radar_dot_op     = 1.0,                          -- opacidade dos pontos/textos
+    radar_enemy      = Color3.fromRGB(220,30,30),
+    radar_ally       = Color3.fromRGB(60,200,90),
+    radar_self       = Color3.fromRGB(255,255,255),
+    radar_rotate     = true,                         -- gira com a câmera (frente = topo)
+    radar_names      = true,
+    radar_dist       = true,
+    radar_height     = true,
+    radar_height_thr = 6,                            -- studs de diferença p/ mostrar ▲▼
+    radar_dir        = true,
+    radar_show_allies= true,
+    radar_clamp      = true,                         -- fora do alcance: fixa na borda
     -- v8.3+: teclas de toggle do painel
     toggle_keys = { Enum.KeyCode.RightShift },  -- lista de teclas ativas
 }
@@ -184,7 +207,7 @@ local function get_char_bounds(char)
     local min_y, max_y = math.huge, -math.huge
     local sum, cnt = Vector3.zero, 0
     for _, p in ipairs(char:GetDescendants()) do
-        if p:IsA("BasePart") and not p:IsA("UnionOperation") or p:IsA("BasePart") then
+        if p:IsA("BasePart") then
             local py = p.Position.Y
             local hs = p.Size.Y / 2
             if py + hs > max_y then max_y = py + hs end
@@ -215,8 +238,6 @@ local function resolve_hp(pl, char, hum)
     -- método 1: Humanoid padrão (cobre a maioria dos jogos)
     if hum and hum.MaxHealth and hum.MaxHealth > 0 then
         local r = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
-        -- se MaxHealth é 100 e Health é 100 pode ser que o jogo não usa Humanoid pra HP —
-        -- ainda assim retorna, é o melhor que temos
         hp_cache[pl] = {r=r, m=1}
         return r
     end
@@ -225,7 +246,6 @@ local function resolve_hp(pl, char, hum)
     for _, name in ipairs(HP_ATTR_NAMES) do
         local cur = pcall(function() return char:GetAttribute(name) end) and char:GetAttribute(name)
         if type(cur) == "number" and cur >= 0 then
-            -- tenta achar MaxHP como atributo também
             local max_v = 100
             for _, mn in ipairs({"MaxHealth","MaxHP","MaxHp","max_hp","maxhealth","MaxVida"}) do
                 local mv = pcall(function() return char:GetAttribute(mn) end) and char:GetAttribute(mn)
@@ -242,7 +262,6 @@ local function resolve_hp(pl, char, hum)
         local v = char:FindFirstChild(name, true)   -- recursive
         if v and (v:IsA("IntValue") or v:IsA("NumberValue")) then
             local cur = v.Value
-            -- tenta par MaxHealth no mesmo pai
             local max_v = 100
             local par = v.Parent
             if par then
@@ -283,11 +302,9 @@ end
 -- verifica se o personagem está vivo sem depender só de Humanoid
 local function char_is_alive(char, hum)
     if not char then return false end
-    -- tem Humanoid? usa ela
     if hum then
         return hum.Health > 0
     end
-    -- sem Humanoid: checa se tem pelo menos uma BasePart (pode ser NPC customizado)
     for _, p in ipairs(char:GetChildren()) do
         if p:IsA("BasePart") then return true end
     end
@@ -295,22 +312,18 @@ local function char_is_alive(char, hum)
 end
 
 -- ── AIMBOT: anchor point universal ───────────────────────────
--- retorna a posição de mira ideal pra qualquer char
 local AIM_FALLBACK_PARTS = {
     "Head","HumanoidRootPart","Torso","UpperTorso","LowerTorso",
     "Neck","Spine","Chest","hrp","root","body"
 }
 local function get_aim_pos(char, prefer)
     if not char then return nil end
-    -- parte preferida primeiro
     local p = char:FindFirstChild(prefer)
     if p and p:IsA("BasePart") then return p.Position end
-    -- fallback por nome comum
     for _, name in ipairs(AIM_FALLBACK_PARTS) do
         local fp = char:FindFirstChild(name)
         if fp and fp:IsA("BasePart") then return fp.Position end
     end
-    -- fallback total: centroide de todas as BaseParts
     local sum, cnt = Vector3.zero, 0
     for _, bp in ipairs(char:GetDescendants()) do
         if bp:IsA("BasePart") then sum = sum + bp.Position; cnt += 1 end
@@ -375,21 +388,18 @@ local function update_esp()
 
         local hum = get_hum(char)
 
-        -- verifica vida de forma universal
         if not char_is_alive(char, hum) then
             if esp_pool[pl] then esp_hide(esp_pool[pl]) end
             hp_cache[pl] = nil
             continue
         end
 
-        -- posição de referência para distância (anchor point universal)
         local anchor_pos
         do
             local root = get_root(char)
             if root then
                 anchor_pos = root.Position
             else
-                -- sem HumanoidRootPart: centroide
                 local sum, cnt = Vector3.zero, 0
                 for _, bp in ipairs(char:GetDescendants()) do
                     if bp:IsA("BasePart") then sum = sum + bp.Position; cnt += 1 end
@@ -409,7 +419,6 @@ local function update_esp()
             continue
         end
 
-        -- bounding box universal
         local top_w, bot_w = get_char_bounds(char)
         if not top_w or not bot_w then
             if esp_pool[pl] then esp_hide(esp_pool[pl]) end
@@ -422,12 +431,11 @@ local function update_esp()
         if not tsp or not bsp then esp_hide(e); continue end
 
         local bh = math.abs(bsp.Y - tsp.Y)
-        if bh < 2 then esp_hide(e); continue end   -- fora de tela / muito distante
+        if bh < 2 then esp_hide(e); continue end
         local bw = bh * 0.55
         local bx = (tsp.X + bsp.X) / 2 - bw / 2
         local by = math.min(tsp.Y, bsp.Y)
 
-        -- box
         if cfg.esp_boxes then
             e.box.Position = Vector2.new(bx, by)
             e.box.Size     = Vector2.new(bw, bh)
@@ -435,21 +443,18 @@ local function update_esp()
             e.box.Visible  = true
         else e.box.Visible = false end
 
-        -- nome
         if cfg.esp_names then
             e.name_lbl.Position = Vector2.new(bx + bw/2, by - 16)
             e.name_lbl.Text     = pl.DisplayName
             e.name_lbl.Visible  = true
         else e.name_lbl.Visible = false end
 
-        -- distância
         if cfg.esp_dist then
             e.dist_lbl.Position = Vector2.new(bx + bw/2, by + bh + 2)
             e.dist_lbl.Text     = string.format("%.0fm", dist)
             e.dist_lbl.Visible  = true
         else e.dist_lbl.Visible = false end
 
-        -- health bar universal
         if cfg.esp_health then
             local r   = resolve_hp(pl, char, hum)
             local bx_ = bx - 7
@@ -459,7 +464,6 @@ local function update_esp()
             e.hp_bg.Visible  = true
 
             if r ~= nil then
-                -- ratio conhecido — cor verde→vermelho
                 local bh_ = math.max(bh * r, 1)
                 e.hp_bar.Position = Vector2.new(bx_, by + bh - bh_)
                 e.hp_bar.Size     = Vector2.new(4, bh_)
@@ -468,7 +472,6 @@ local function update_esp()
                     math.floor(220 * r              + 0.5),
                     50)
             else
-                -- HP desconhecido — barra cinza cheia (vivo mas sem dado)
                 e.hp_bar.Position = Vector2.new(bx_, by)
                 e.hp_bar.Size     = Vector2.new(4, bh)
                 e.hp_bar.Color    = Color3.fromRGB(130, 130, 130)
@@ -510,9 +513,7 @@ local function get_aim_target()
         local char = pl.Character
         if not char then continue end
         local hum = get_hum(char)
-        -- verifica vida de forma universal (mesmo critério do ESP)
         if not char_is_alive(char, hum) then continue end
-        -- posição de mira universal: parte preferida com fallback em cascata
         local aim_pos = get_aim_pos(char, cfg.aim_part)
         if not aim_pos then continue end
         local sp = w2s(aim_pos)
@@ -527,7 +528,7 @@ end
 
 -- ── CHAMS (Highlight) ─────────────────────────────────────────
 -- Orientado a eventos: com o Chams desligado NADA roda (sem conexões, sem loops).
--- Ligado: 1 loop leve a cada 0,5s (morte + limite de highlights) e, só com
+-- Ligado: 1 loop leve a cada 0,15s (morte + limite de highlights) e, só com
 -- Rainbow ligado, 1 Heartbeat limitado a 30 Hz.
 local MAX_HIGHLIGHTS = 31   -- limite do Roblox: acima disso o motor não desenha
 
@@ -613,10 +614,9 @@ local function chams_maintain()
     for pl, h in pairs(Chams.hl) do
         local char = pl.Character
 
-        -- se o Adornee não é o character atual (respawn sem evento) — re-aplica
         if char and h.Adornee ~= char then
             chams_apply(pl)
-            h = Chams.hl[pl]   -- chams_apply pode ter recriado
+            h = Chams.hl[pl]
             if not h then continue end
         end
 
@@ -625,7 +625,6 @@ local function chams_maintain()
             continue
         end
 
-        -- detecção de morte universal: tenta Humanoid, cai em char_is_alive
         local hum  = get_hum(char)
         local dead = not char_is_alive(char, hum)
 
@@ -638,16 +637,14 @@ local function chams_maintain()
     end
 
     -- ── passo 2: full-scan — cobre players sem highlight ainda ───
-    -- Necessário para jogos onde o char não estava pronto quando chams_hook
-    -- foi chamado (spawn lento, estrutura customizada, CharacterAdded perdido).
     for _, pl in ipairs(Players:GetPlayers()) do
         if pl == lp then continue end
-        if Chams.hl[pl] then continue end          -- já tratado acima
+        if Chams.hl[pl] then continue end
         local char = pl.Character
         if not char then continue end
         local hum  = get_hum(char)
         if not char_is_alive(char, hum) then continue end
-        chams_apply(pl)                             -- cria e aplica o highlight
+        chams_apply(pl)
     end
 
     if count <= MAX_HIGHLIGHTS then return end
@@ -669,16 +666,12 @@ end
 local function chams_hook(pl)
     if pl == lp or Chams.pconns[pl] then return end
     Chams.pconns[pl] = {
-        -- v8.5: aguarda o char estar pronto antes de aplicar;
-        -- sem o wait o Adornee é definido num char parcial e o Highlight
-        -- some assim que o motor termina de montar o personagem
+        -- v8.5: aguarda o char estar pronto antes de aplicar
         pl.CharacterAdded:Connect(function(char)
-            -- espera HumanoidRootPart ou qualquer BasePart estar presente
             local ok = pcall(function()
                 char:WaitForChild("HumanoidRootPart", 4)
             end)
             if not ok then
-                -- fallback: aguarda pelo menos um frame pra char terminar de montar
                 task.wait()
             end
             if Chams.on then chams_apply(pl) end
@@ -723,13 +716,13 @@ local function chams_sync_rainbow()
     elseif not want and Chams.rb_conn then
         Chams.rb_conn:Disconnect()
         Chams.rb_conn = nil
-        chams_restyle_all()                -- volta pras cores escolhidas
+        chams_restyle_all()
     end
 end
 
 local function chams_disable()
     Chams.on = false
-    Chams.loop_id += 1                     -- encerra o loop de manutenção
+    Chams.loop_id += 1
     for _, c in ipairs(Chams.gconns) do pcall(function() c:Disconnect() end) end
     table.clear(Chams.gconns)
     for pl in pairs(Chams.pconns) do chams_unhook(pl) end
@@ -752,7 +745,7 @@ local function chams_enable()
     task.spawn(function()
         while Chams.on and Chams.loop_id == id do
             chams_maintain()
-            task.wait(0.15)   -- 0.5 perdia morte por ~500ms; 0.15 fica invisível
+            task.wait(0.15)
         end
     end)
     chams_sync_rainbow()
@@ -913,7 +906,7 @@ local content = mi("Frame", {
 }, main)
 
 -- ── PAGES ─────────────────────────────────────────────────────
-local TABS  = {"Início","Visual","Chams","Inventário","Aimbot","Ferramentas","Destruct"}
+local TABS  = {"Início","Visual","Chams","Radar","Inventário","Aimbot","Ferramentas","Destruct"}
 local pages = {}
 for _, name in ipairs(TABS) do
     local p = mi("ScrollingFrame", {
@@ -947,7 +940,15 @@ local function sec(parent, text)
     }, f), "TextColor3")
 end
 
-local function make_toggle(parent, label, default, cb)
+-- v8.7: toggles que controlam o mesmo valor em abas diferentes compartilham uma `key`.
+-- Clicar em um atualiza o visual de todos os outros (sem disparar o callback de novo).
+-- toggle_set(key, v) faz o mesmo por código.
+local toggle_reg = {}
+local function toggle_set(key, v)
+    for _, setter in ipairs(toggle_reg[key] or {}) do setter(v) end
+end
+
+local function make_toggle(parent, label, default, cb, key)
     local row = mi("Frame", {
         Size=UDim2.new(1,0,0,32),
         BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
@@ -976,6 +977,14 @@ local function make_toggle(parent, label, default, cb)
             BackgroundColor3=state and Color3.new(1,1,1) or Color3.fromRGB(150,150,150),
         }, 0.15)
     end
+    local function set_state(v)
+        state = v and true or false
+        refresh()
+    end
+    if key then
+        toggle_reg[key] = toggle_reg[key] or {}
+        table.insert(toggle_reg[key], set_state)
+    end
     theme_fns[#theme_fns+1] = function()
         if state then track.BackgroundColor3 = cfg.ui_accent end
     end
@@ -983,6 +992,11 @@ local function make_toggle(parent, label, default, cb)
     row.InputBegan:Connect(function(inp)
         if inp.UserInputType == Enum.UserInputType.MouseButton1 then
             state = not state; refresh(); cb(state)
+            if key then
+                for _, setter in ipairs(toggle_reg[key]) do
+                    if setter ~= set_state then setter(state) end
+                end
+            end
         end
     end)
 end
@@ -1663,7 +1677,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v8.6")
+    info_row(p, "Versão GUI", "v8.7")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     local function tgl_keys_str()
@@ -1698,21 +1712,30 @@ do
         end
     end
     sec(p, "QUICK TOGGLES")
-    make_toggle(p, "ESP",        false, function(v) cfg.esp_enabled=v end)
-    make_toggle(p, "Aimbot",     false, function(v) cfg.aim_enabled=v update_fov_circle() end)
-    make_toggle(p, "Team Check", false, function(v) cfg.teamcheck=v cfg.aim_teamcheck=v end)
+    -- v8.7: cada toggle abaixo divide `key` com o equivalente da outra aba
+    make_toggle(p, "ESP",    false, function(v) cfg.esp_enabled=v end, "esp")
+    make_toggle(p, "Aimbot", false, function(v) cfg.aim_enabled=v update_fov_circle() end, "aim")
+    -- "Team Check (ESP + Aimbot)" liga/desliga os dois de uma vez e reflete os dois
+    make_toggle(p, "Team Check (ESP + Aimbot)", false, function(v)
+        cfg.teamcheck = v; cfg.aim_teamcheck = v
+        toggle_set("esp_team", v)
+        toggle_set("aim_team", v)
+    end, "team_all")
 end
 
 -- ── PAGE: VISUAL ──────────────────────────────────────────────
 do
     local p = pages["Visual"]
     sec(p, "ESP")
-    make_toggle(p, "Ativar ESP",       false, function(v) cfg.esp_enabled=v end)
+    make_toggle(p, "Ativar ESP",       false, function(v) cfg.esp_enabled=v end, "esp")
     make_toggle(p, "Boxes",            false, function(v) cfg.esp_boxes=v end)
     make_toggle(p, "Nomes",            false, function(v) cfg.esp_names=v end)
     make_toggle(p, "Distância",        false, function(v) cfg.esp_dist=v end)
     make_toggle(p, "Barra de HP",      false, function(v) cfg.esp_health=v end)
-    make_toggle(p, "Team Check (ESP)", false, function(v) cfg.teamcheck=v end)
+    make_toggle(p, "Team Check (ESP)", false, function(v)
+        cfg.teamcheck = v
+        toggle_set("team_all", cfg.teamcheck and cfg.aim_teamcheck)
+    end, "esp_team")
     make_slider(p, "Distância Máxima", 50, 1000, 500, "%d", function(v) cfg.esp_max_dist=v end)
     sec(p, "CÂMERA")
     make_slider(p, "Campo de Visão", 30, 120, 70, "%d°", function(v)
@@ -1775,8 +1798,11 @@ end
 do
     local p = pages["Aimbot"]
     sec(p, "AIMBOT")
-    make_toggle(p, "Ativar Aimbot", false, function(v) cfg.aim_enabled=v update_fov_circle() end)
-    make_toggle(p, "Team Check",    false, function(v) cfg.aim_teamcheck=v end)
+    make_toggle(p, "Ativar Aimbot", false, function(v) cfg.aim_enabled=v update_fov_circle() end, "aim")
+    make_toggle(p, "Team Check",    false, function(v)
+        cfg.aim_teamcheck = v
+        toggle_set("team_all", cfg.teamcheck and cfg.aim_teamcheck)
+    end, "aim_team")
     make_toggle(p, "Prediction",    true,  function(v) cfg.aim_predict=v end)
     make_slider(p, "FOV (px)",    20, 500, 120, "%d",   function(v) cfg.aim_fov=v update_fov_circle() end)
     -- suavidade: 100 = instantâneo, 1 = muito suave. default 85
@@ -1844,7 +1870,7 @@ do
     }, p)
     mi("UIGridLayout", {
         CellSize=UDim2.new(0.5,-4,0,30),
-        CellPaddingV=UDim2.new(0,4), CellPaddingH=UDim2.new(0,4),
+        CellPadding=UDim2.new(0,4,0,4),
         SortOrder=Enum.SortOrder.LayoutOrder,
         HorizontalAlignment=Enum.HorizontalAlignment.Left,
     }, grid)
@@ -1924,7 +1950,6 @@ do
     -- ── TECLA DE TOGGLE ──────────────────────────────────────
     sec(p, "TECLA DE TOGGLE")
 
-    -- label que mostra as teclas ativas atualmente
     local tgl_lbl_row = mi("Frame", {
         Size=UDim2.new(1,0,0,30),
         BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
@@ -1960,7 +1985,6 @@ do
         { label="P",            val=Enum.KeyCode.P },
     }
 
-    -- atualiza o label de teclas ativas
     local function refresh_tgl_label()
         local names = {}
         for _, kc in ipairs(cfg.toggle_keys) do
@@ -1971,7 +1995,6 @@ do
         tgl_cur_lbl.Text = #names > 0 and table.concat(names, " + ") or "(nenhuma)"
     end
 
-    -- toggle individual de cada tecla (clique liga/desliga, mantém as outras)
     local tgl_key_btns = {}
     local function is_tgl_active(kc)
         for _, k in ipairs(cfg.toggle_keys) do
@@ -1994,7 +2017,6 @@ do
         end
     end
     local function toggle_tgl_key(opt)
-        -- se já está na lista, remove; senão adiciona
         for i, kc in ipairs(cfg.toggle_keys) do
             if kc == opt.val then
                 table.remove(cfg.toggle_keys, i)
@@ -2016,7 +2038,7 @@ do
     }, p)
     mi("UIGridLayout", {
         CellSize=UDim2.new(0.5,-4,0,30),
-        CellPaddingV=UDim2.new(0,4), CellPaddingH=UDim2.new(0,4),
+        CellPadding=UDim2.new(0,4,0,4),
         SortOrder=Enum.SortOrder.LayoutOrder,
         HorizontalAlignment=Enum.HorizontalAlignment.Left,
     }, tgl_grid)
@@ -2308,7 +2330,7 @@ end
 
 switch_tab("Início")
 
--- ── TOGGLE DA GUI (RSHIFT) + CURSOR ───────────────────────────
+-- ── TOGGLE DA GUI + CURSOR ────────────────────────────────────
 local OPEN_SIZE   = UDim2.new(0, 560, 0, 420)
 local gui_open    = true
 local gui_busy    = false
@@ -2493,6 +2515,337 @@ RunService:BindToRenderStep(STEP_NAME, Enum.RenderPriority.Last.Value + 1, funct
 end)
 conn("cursor_step", {Disconnect = function() RunService:UnbindFromRenderStep(STEP_NAME) end})
 
+-- ── RADAR PLAYER ──────────────────────────────────────────────
+-- ScreenGui próprio (DisplayOrder 10, acima do painel), pontos em Frames reaproveitados
+-- por jogador. Desligado = Visible=false e update_radar() retorna na primeira linha.
+-- Projeção: rel = pos_alvo - minha_pos; x = rel·right, y = rel·forward (frente = topo).
+-- Com "Girar com a câmera" desligado, o norte (-Z) fica no topo.
+-- Arraste o radar com o painel aberto para mover.
+local radar_update = function() end   -- substituído abaixo; o loop principal chama por aqui
+
+do
+    local RADAR_DIR_LEN = 9
+    local pool = {}
+
+    local vp0 = cam.ViewportSize
+    local rg = mi("ScreenGui", {
+        Name=GUI_NAME.."_r", ResetOnSpawn=false, IgnoreGuiInset=true,
+        ZIndexBehavior=Enum.ZIndexBehavior.Sibling, DisplayOrder=10,
+    }, lp:WaitForChild("PlayerGui"))
+
+    local S0 = cfg.radar_size
+    local rf = mi("Frame", {
+        Name="Radar",
+        Size=UDim2.fromOffset(S0, S0),
+        Position=UDim2.fromOffset(math.max(vp0.X - S0 - 20, 0), 60),
+        BackgroundColor3=cfg.radar_bg,
+        BackgroundTransparency=1 - cfg.radar_bg_op,
+        BorderSizePixel=0, Visible=false,
+    }, rg)
+    local corner = mi("UICorner", {CornerRadius=UDim.new(1,0)}, rf)
+    reg(mi("UIStroke", {Color=cfg.ui_accent, Thickness=1.5, Transparency=0.2}, rf), "Color")
+
+    -- guias: anel intermediário + cruz
+    local ring = mi("Frame", {
+        AnchorPoint=Vector2.new(0.5,0.5), Position=UDim2.new(0.5,0,0.5,0),
+        Size=UDim2.new(0.5,0,0.5,0), BackgroundTransparency=1, BorderSizePixel=0,
+    }, rf)
+    local ring_corner = mi("UICorner", {CornerRadius=UDim.new(1,0)}, ring)
+    mi("UIStroke", {Color=Color3.fromRGB(90,90,90), Thickness=1, Transparency=0.6}, ring)
+    mi("Frame", {
+        AnchorPoint=Vector2.new(0.5,0.5), Position=UDim2.new(0.5,0,0.5,0),
+        Size=UDim2.new(0,1,1,-6), BackgroundColor3=Color3.fromRGB(90,90,90),
+        BackgroundTransparency=0.7, BorderSizePixel=0,
+    }, rf)
+    mi("Frame", {
+        AnchorPoint=Vector2.new(0.5,0.5), Position=UDim2.new(0.5,0,0.5,0),
+        Size=UDim2.new(1,-6,0,1), BackgroundColor3=Color3.fromRGB(90,90,90),
+        BackgroundTransparency=0.7, BorderSizePixel=0,
+    }, rf)
+
+    -- ícone central (você) + direção da câmera
+    local self_dot = mi("Frame", {
+        AnchorPoint=Vector2.new(0.5,0.5), Position=UDim2.new(0.5,0,0.5,0),
+        Size=UDim2.fromOffset(8,8), BackgroundColor3=cfg.radar_self,
+        BorderSizePixel=0, ZIndex=3,
+    }, rf)
+    mi("UICorner", {CornerRadius=UDim.new(1,0)}, self_dot)
+    local self_line = mi("Frame", {
+        AnchorPoint=Vector2.new(0.5,0.5), Size=UDim2.fromOffset(2, RADAR_DIR_LEN+2),
+        BackgroundColor3=cfg.radar_self, BorderSizePixel=0, ZIndex=3,
+    }, rf)
+
+    local function apply_style()
+        local S = cfg.radar_size
+        rf.Size = UDim2.fromOffset(S, S)
+        rf.BackgroundColor3 = cfg.radar_bg
+        rf.BackgroundTransparency = cfg.radar_bg_clear and 1 or (1 - cfg.radar_bg_op)
+        corner.CornerRadius      = cfg.radar_circular and UDim.new(1,0) or UDim.new(0,6)
+        ring_corner.CornerRadius = cfg.radar_circular and UDim.new(1,0) or UDim.new(0,4)
+        self_dot.BackgroundColor3  = cfg.radar_self
+        self_line.BackgroundColor3 = cfg.radar_self
+        -- mantém o radar dentro da tela depois de redimensionar
+        local vp = cam.ViewportSize
+        local pos = rf.Position
+        rf.Position = UDim2.fromOffset(
+            math.clamp(pos.X.Offset, 0, math.max(vp.X - S, 0)),
+            math.clamp(pos.Y.Offset, 0, math.max(vp.Y - S, 0)))
+    end
+
+    -- ── pool de pontos ───────────────────────────────────────
+    local function alloc(pl)
+        local e = {}
+        e.dot = mi("Frame", {
+            AnchorPoint=Vector2.new(0.5,0.5), Size=UDim2.fromOffset(6,6),
+            BorderSizePixel=0, Visible=false, ZIndex=2,
+        }, rf)
+        mi("UICorner", {CornerRadius=UDim.new(1,0)}, e.dot)
+        e.line = mi("Frame", {
+            AnchorPoint=Vector2.new(0.5,0.5), Size=UDim2.fromOffset(2, RADAR_DIR_LEN),
+            BorderSizePixel=0, Visible=false, ZIndex=2,
+        }, rf)
+        e.name = mi("TextLabel", {
+            AnchorPoint=Vector2.new(0.5,0), Size=UDim2.fromOffset(110,11),
+            BackgroundTransparency=1, TextSize=9, Font=Enum.Font.Gotham,
+            TextColor3=cfg.ui_text, TextStrokeTransparency=0.5,
+            Visible=false, ZIndex=4,
+        }, rf)
+        e.hgt = mi("TextLabel", {
+            AnchorPoint=Vector2.new(0.5,0.5), Size=UDim2.fromOffset(10,10),
+            BackgroundTransparency=1, TextSize=8, Font=Enum.Font.GothamBold,
+            TextStrokeTransparency=0.5, Visible=false, ZIndex=4,
+        }, rf)
+        pool[pl] = e
+        return e
+    end
+    local function hide(e)
+        e.dot.Visible=false; e.line.Visible=false
+        e.name.Visible=false; e.hgt.Visible=false
+    end
+    local function free(pl)
+        local e = pool[pl]; if not e then return end
+        for _, k in ipairs({"dot","line","name","hgt"}) do pcall(function() e[k]:Destroy() end) end
+        pool[pl] = nil
+    end
+    conn("radar_leave", Players.PlayerRemoving:Connect(free))
+
+    local function set_enabled(v)
+        cfg.radar_enabled = v
+        rf.Visible = v
+        if not v then for _, e in pairs(pool) do hide(e) end end
+    end
+
+    -- ── update (chamado todo frame pelo loop principal) ──────
+    radar_update = function()
+        if not cfg.radar_enabled then return end
+
+        local S      = cfg.radar_size
+        local half   = S / 2
+        local lim    = half - 7
+        local lr     = get_root(lp.Character)
+        local origin = lr and lr.Position or cam.CFrame.Position
+
+        local fwd
+        if cfg.radar_rotate then
+            local l = cam.CFrame.LookVector
+            fwd = Vector3.new(l.X, 0, l.Z)
+            if fwd.Magnitude < 0.05 then          -- olhando pra cima/baixo: usa o UpVector
+                local u = cam.CFrame.UpVector
+                fwd = Vector3.new(u.X, 0, u.Z)
+            end
+            fwd = fwd.Magnitude > 0.001 and fwd.Unit or Vector3.new(0, 0, -1)
+        else
+            fwd = Vector3.new(0, 0, -1)
+        end
+        local right = Vector3.new(-fwd.Z, 0, fwd.X)
+
+        local eff    = cfg.radar_range / math.max(cfg.radar_zoom, 0.05)
+        local scale  = lim / eff
+        local dot_t  = 1 - cfg.radar_dot_op
+
+        -- ícone central: aponta para onde a câmera olha
+        do
+            local cl = cam.CFrame.LookVector
+            local a  = math.atan2(cl:Dot(right), cl:Dot(fwd))
+            local L  = RADAR_DIR_LEN + 2
+            self_line.Rotation = math.deg(a)
+            self_line.Position = UDim2.fromOffset(half + math.sin(a) * L / 2, half - math.cos(a) * L / 2)
+            self_dot.BackgroundTransparency  = dot_t
+            self_line.BackgroundTransparency = dot_t
+        end
+
+        for _, pl in ipairs(Players:GetPlayers()) do
+            if pl == lp then continue end
+            local e    = pool[pl]
+            local char = pl.Character
+            local root = char and (get_root(char) or char.PrimaryPart)
+            local hum  = char and get_hum(char)
+            local ally = lp.Team ~= nil and pl.Team == lp.Team
+
+            if not root or not char_is_alive(char, hum) or (ally and not cfg.radar_show_allies) then
+                if e then hide(e) end
+                continue
+            end
+            e = e or alloc(pl)
+
+            local rel = root.Position - origin
+            local px  =  rel:Dot(right) * scale
+            local py  = -rel:Dot(fwd)   * scale
+
+            local out = false
+            if cfg.radar_circular then
+                local m = math.sqrt(px*px + py*py)
+                if m > lim then
+                    out = true
+                    if cfg.radar_clamp then px, py = px / m * lim, py / m * lim end
+                end
+            else
+                local m = math.max(math.abs(px), math.abs(py))
+                if m > lim then
+                    out = true
+                    if cfg.radar_clamp then px, py = px / m * lim, py / m * lim end
+                end
+            end
+            if out and not cfg.radar_clamp then hide(e); continue end
+
+            local col  = ally and cfg.radar_ally or cfg.radar_enemy
+            local tr   = out and math.min(dot_t + 0.45, 1) or dot_t
+            local cx, cy = half + px, half + py
+
+            e.dot.Position = UDim2.fromOffset(cx, cy)
+            e.dot.BackgroundColor3 = col
+            e.dot.BackgroundTransparency = tr
+            e.dot.Visible = true
+
+            -- direção para onde o jogador está olhando
+            if cfg.radar_dir and not out then
+                local lv = root.CFrame.LookVector
+                local a  = math.atan2(lv:Dot(right), lv:Dot(fwd))
+                local L  = RADAR_DIR_LEN
+                e.line.Rotation = math.deg(a)
+                e.line.Position = UDim2.fromOffset(cx + math.sin(a) * L / 2, cy - math.cos(a) * L / 2)
+                e.line.BackgroundColor3 = col
+                e.line.BackgroundTransparency = tr
+                e.line.Visible = true
+            else
+                e.line.Visible = false
+            end
+
+            -- nome e/ou distância (distância 3D real, atualizada todo frame)
+            local txt = ""
+            if cfg.radar_names then txt = pl.DisplayName end
+            if cfg.radar_dist then
+                txt = (txt ~= "" and (txt.." ") or "")..string.format("%dm", math.floor(rel.Magnitude + 0.5))
+            end
+            if txt ~= "" then
+                e.name.Text = txt
+                e.name.Position = UDim2.fromOffset(cx, cy + 5)
+                e.name.TextTransparency = tr
+                e.name.Visible = true
+            else
+                e.name.Visible = false
+            end
+
+            -- indicador de altura: ▲ acima de você, ▼ abaixo
+            if cfg.radar_height and math.abs(rel.Y) > cfg.radar_height_thr then
+                e.hgt.Text = rel.Y > 0 and "▲" or "▼"
+                e.hgt.Position = UDim2.fromOffset(cx + 8, cy - 5)
+                e.hgt.TextColor3 = col
+                e.hgt.TextTransparency = tr
+                e.hgt.Visible = true
+            else
+                e.hgt.Visible = false
+            end
+        end
+    end
+
+    -- ── arrastar (só com o painel aberto) ────────────────────
+    do
+        local drag, ds, fs = false, nil, nil
+        conn("rad_db", rf.InputBegan:Connect(function(inp)
+            if inp.UserInputType == Enum.UserInputType.MouseButton1 and gui_open then
+                drag = true; ds = inp.Position; fs = rf.Position
+            end
+        end))
+        conn("rad_dc", UserInputService.InputChanged:Connect(function(inp)
+            if drag and inp.UserInputType == Enum.UserInputType.MouseMovement then
+                local d  = inp.Position - ds
+                local vp = cam.ViewportSize
+                local S  = cfg.radar_size
+                rf.Position = UDim2.fromOffset(
+                    math.clamp(fs.X.Offset + d.X, 0, math.max(vp.X - S, 0)),
+                    math.clamp(fs.Y.Offset + d.Y, 0, math.max(vp.Y - S, 0)))
+            end
+        end))
+        conn("rad_de", UserInputService.InputEnded:Connect(function(inp)
+            if inp.UserInputType == Enum.UserInputType.MouseButton1 then drag = false end
+        end))
+    end
+
+    cleanups[#cleanups+1] = function() set_enabled(false) end
+
+    -- ── PAGE: RADAR ──────────────────────────────────────────
+    local p = pages["Radar"]
+    sec(p, "RADAR")
+    make_toggle(p, "Ativar Radar", false, function(v) set_enabled(v) end)
+    mi("TextLabel", {
+        Size=UDim2.new(1,0,0,30), BackgroundTransparency=1,
+        Text="Com o painel aberto, arraste o radar para qualquer lugar da tela.",
+        TextColor3=cfg.ui_sub, TextSize=10, Font=Enum.Font.Gotham,
+        TextWrapped=true, TextXAlignment=Enum.TextXAlignment.Left,
+        TextYAlignment=Enum.TextYAlignment.Top,
+    }, p)
+    make_btn(p, "Resetar posição", Color3.fromRGB(25,25,25), function()
+        local vp = cam.ViewportSize
+        rf.Position = UDim2.fromOffset(math.max(vp.X - cfg.radar_size - 20, 0), 60)
+    end)
+
+    sec(p, "FORMA E TAMANHO")
+    make_toggle(p, "Formato circular (desligado = quadrado)", true, function(v)
+        cfg.radar_circular = v; apply_style()
+    end)
+    make_slider(p, "Tamanho (px)", 100, 400, cfg.radar_size, "%d", function(v)
+        cfg.radar_size = v; apply_style()
+    end)
+    make_slider(p, "Zoom", 25, 400, 100, "%d%%", function(v)
+        cfg.radar_zoom = v / 100
+    end)
+    make_slider(p, "Alcance base (studs)", 50, 1000, cfg.radar_range, "%d", function(v)
+        cfg.radar_range = v
+    end)
+
+    sec(p, "FUNDO E OPACIDADE")
+    make_toggle(p, "Fundo transparente", false, function(v)
+        cfg.radar_bg_clear = v; apply_style()
+    end)
+    make_slider(p, "Opacidade do fundo", 0, 100, math.floor(cfg.radar_bg_op * 100 + 0.5), "%d%%", function(v)
+        cfg.radar_bg_op = v / 100; apply_style()
+    end)
+    make_slider(p, "Opacidade dos pontos", 20, 100, 100, "%d%%", function(v)
+        cfg.radar_dot_op = v / 100
+    end)
+
+    sec(p, "INFORMAÇÕES")
+    make_toggle(p, "Mostrar nomes",            true, function(v) cfg.radar_names  = v end)
+    make_toggle(p, "Mostrar distância",        true, function(v) cfg.radar_dist   = v end)
+    make_toggle(p, "Indicador de altura",      true, function(v) cfg.radar_height = v end)
+    make_toggle(p, "Direção dos jogadores",    true, function(v) cfg.radar_dir    = v end)
+    make_toggle(p, "Girar com a câmera",       true, function(v) cfg.radar_rotate = v end)
+    make_toggle(p, "Mostrar aliados",          true, function(v) cfg.radar_show_allies = v end)
+    make_toggle(p, "Fixar fora do alcance na borda", true, function(v) cfg.radar_clamp = v end)
+    make_slider(p, "Limite de altura (studs)", 2, 40, cfg.radar_height_thr, "%d", function(v)
+        cfg.radar_height_thr = v
+    end)
+
+    sec(p, "CORES")
+    make_rgb_picker(p, "Fundo",         cfg.radar_bg,    function(c) cfg.radar_bg    = c; apply_style() end)
+    make_rgb_picker(p, "Inimigos",      cfg.radar_enemy, function(c) cfg.radar_enemy = c end)
+    make_rgb_picker(p, "Aliados",       cfg.radar_ally,  function(c) cfg.radar_ally  = c end)
+    make_rgb_picker(p, "Ícone central", cfg.radar_self,  function(c) cfg.radar_self  = c; apply_style() end)
+
+    apply_style()
+end
+
 -- ── MAIN LOOP ─────────────────────────────────────────────────
 local LOOP_NAME = "tc_loop_"..CONN_TAG
 RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, function()
@@ -2557,6 +2910,7 @@ RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, funct
 
     update_esp()
     update_fov_circle()
+    pcall(radar_update)
 end)
 conn("main_loop", {Disconnect = function() RunService:UnbindFromRenderStep(LOOP_NAME) end})
 
